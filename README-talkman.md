@@ -49,13 +49,32 @@ Unit tests: `./gradlew testDebugUnitTest`.
 The LineageOS device tree (`android_device_msft_talkman`) ships the built
 APK as `apps/lumiacamera/AparatLumia.apk`.
 
-## Third-party assets - read before redistributing
+## Windows-derived assets are not shipped
 
-Commit "Add Windows-derived assets" adds Segoe UI / Segoe MDL2 / CamMDL2 fonts,
-`win_*.wav` sounds and two icons that appear to originate from Windows. Their
-redistribution terms have not been cleared. Upstream Open Camera assets keep
-their own licences (`androidx_LICENSE-2.0.txt`,
-`google_material_design_icons_LICENSE-2.0.txt`).
+This repository and the APK contain no Microsoft assets. The Windows-style UI
+uses Segoe UI / Segoe MDL2 / CamMDL2 fonts, `win_*.wav` sounds and two
+`win_jit_*.png` icons, which are read at runtime from the ROM's vendor
+partition:
+
+- `/vendor/etc/lumiacamera/fonts/` (`segoeui.ttf`, `segoeuil.ttf`, `segoeuisl.ttf`,
+  `seguisb.ttf`, `segoeuib.ttf`, `seguibl.ttf`, `segmdl2.ttf`, `CamMDL2.ttf`)
+- `/vendor/etc/lumiacamera/sounds/` (`win_shutter.wav`, `win_shutterstart.wav`,
+  `win_shutterstop.wav`, `win_videostart.wav`, `win_videostop.wav`, `win_aflock.wav`)
+- `/vendor/etc/lumiacamera/icons/` (`win_jit_moments.png`, `win_jit_rich_capture.png`)
+
+The files are provided by the device tree's `extract-all.sh`, which extracts
+them from the user's own device image when the ROM is built. Nothing is
+committed to this repository.
+
+Every file is optional; a missing one never crashes the app:
+
+- fonts fall back to system sans-serif faces, and the icon glyphs fall back to
+  plain Unicode symbols;
+- sounds fall back to the system camera sounds (`MediaActionSound`);
+- icons fall back to upstream Open Camera drawables.
+
+Upstream Open Camera assets keep their own licences
+(`androidx_LICENSE-2.0.txt`, `google_material_design_icons_LICENSE-2.0.txt`).
 
 ## Credits
 
