@@ -116,7 +116,7 @@ final class PanoramaPreviewView extends View {
         paint.setColor(PanoramaGuidanceState.WHITE);
         paint.setTypeface(WinFonts.MDL2.get(getContext()));
         paint.setTextSize(PanoramaGuidanceState.ARROW_EM);
-        String arrow = PanoramaGuidanceState.ARROW;
+        String arrow = WinFonts.glyph(PanoramaGuidanceState.ARROW);
         paint.getTextBounds(arrow, 0, arrow.length(), arrowBounds);
         float arrowX = capturing ? PanoramaGuidanceState.arrowX(right, elapsed) : PanoramaGuidanceState.READY_ARROW_X;
         canvas.drawText(arrow, arrowX - arrowBounds.exactCenterX(),

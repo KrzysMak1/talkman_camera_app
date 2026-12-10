@@ -96,6 +96,7 @@ final class ProItemView extends View {
     }
 
     private void drawCentred(Canvas canvas, String text, float cx, float cy) {
+        text = WinFonts.glyph(text);
         paint.getTextBounds(text, 0, text.length(), bounds);
         canvas.drawText(text, cx - bounds.exactCenterX(), cy - bounds.exactCenterY(), paint);
     }

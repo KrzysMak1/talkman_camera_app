@@ -1228,7 +1228,7 @@ public final class CameraPageOverlay extends FrameLayout {
                 if (want != focusShown || newResult || movePoint) {
                     focus.setState(want);
                     if (want == FocusIndicatorState.State.FOCUSED && focusShown == FocusIndicatorState.State.SEARCHING) {
-                        activity.playWindowsSound(R.raw.win_aflock);
+                        activity.playWindowsSound(net.sourceforge.opencamera.WinSound.AF_LOCK);
                     }
                     focusIdleSince = now;
                     lastFocusResult = result;

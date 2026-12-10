@@ -146,7 +146,8 @@ final class DashboardButtonView extends View {
                 : highlighted ? WinPalette.SELECTED_GLYPH : WinPalette.GLYPH);
         paint.setTypeface(glyph.font.get(getContext()));
         paint.setTextSize(glyphSize);
-        paint.getTextBounds(glyph.text, 0, glyph.text.length(), glyphBounds);
+        final String glyphText = WinFonts.glyph(glyph.text);
+        paint.getTextBounds(glyphText, 0, glyphText.length(), glyphBounds);
         // Full-res 24.11/0002, 0010 and 0043: the ink centre is 2 px towards the tip.
         float glyphY = y;
         if (glyph == WinGlyphs.CHEVRON_DOWN) {
@@ -154,7 +155,7 @@ final class DashboardButtonView extends View {
         } else if (glyph == WinGlyphs.CHEVRON_UP) {
             glyphY -= chevronOffset;
         }
-        canvas.drawText(glyph.text, x - glyphBounds.exactCenterX(),
+        canvas.drawText(glyphText, x - glyphBounds.exactCenterX(),
                 glyphY - glyphBounds.exactCenterY(), paint);
     }
 }

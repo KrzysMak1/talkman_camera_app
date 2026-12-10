@@ -63,6 +63,29 @@ class SoundPoolManager {
         }
     }
 
+    /** Loads a sound from a file if it exists and is readable; a missing file is not an error.
+     *  @return whether loading was started.
+     */
+    synchronized boolean loadSoundFile(int key, java.io.File file) {
+        if( sound_pool == null || !file.isFile() || !file.canRead() )
+            return false;
+        try {
+            int sound_id = sound_pool.load(file.getAbsolutePath(), 1);
+            if( sound_id <= 0 )
+                return false;
+            sound_ids.put(key, sound_id);
+            return true;
+        }
+        catch(RuntimeException e) {
+            Log.e(TAG, "failed to load sound file " + file, e);
+            return false;
+        }
+    }
+
+    synchronized boolean hasSound(int key) {
+        return sound_pool != null && sound_ids != null && sound_ids.indexOfKey(key) >= 0;
+    }
+
     /* Must call loadSound first (allowing enough time to load the sound).
      */
     synchronized void playSound(int resource_id) {

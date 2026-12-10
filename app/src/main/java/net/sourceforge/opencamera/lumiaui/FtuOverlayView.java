@@ -54,24 +54,28 @@ public final class FtuOverlayView extends FrameLayout {
      *  the description and the icon (jit_moments.png / jit_rich_capture.png, 324 px in a 122 epx slot); Subzero
      *  loads its own title and text and has no image. */
     public enum Page {
-        MOMENT_CAPTURE("lumia_ftu_moment", 0, R.string.win_NLNokiaCameraJITLongPressText, R.drawable.win_jit_moments),
-        HDR(           "lumia_ftu_rich",   0, R.string.win_NLNokiaCameraJITHDRCaptureText, R.drawable.win_jit_rich_capture),
-        RICH_HDR(      "lumia_ftu_rich",   0, R.string.win_NLNokiaCameraJITRichCaptureText, R.drawable.win_jit_rich_capture),
+        MOMENT_CAPTURE("lumia_ftu_moment", 0, R.string.win_NLNokiaCameraJITLongPressText, "win_jit_moments.png", R.drawable.ic_burst_mode_white_48dp),
+        HDR(           "lumia_ftu_rich",   0, R.string.win_NLNokiaCameraJITHDRCaptureText, "win_jit_rich_capture.png", R.drawable.ic_hdr_on_white_48dp),
+        RICH_HDR(      "lumia_ftu_rich",   0, R.string.win_NLNokiaCameraJITRichCaptureText, "win_jit_rich_capture.png", R.drawable.ic_hdr_on_white_48dp),
         // Windows JITSlowMotionText; no jit_*.png for slow motion in the package (Assets/Icons has moments and rich only).
-        SLOW_MOTION("lumia_ftu_slow_motion", 0, R.string.win_NLNokiaCameraJITSlowMotionText, 0),
+        SLOW_MOTION("lumia_ftu_slow_motion", 0, R.string.win_NLNokiaCameraJITSlowMotionText, null, 0),
         SUBZERO(       "lumia_ftu_subzero", R.string.win_NLNokiaCameraColdModeFTUDialogTitleText,
-                       R.string.win_NLNokiaCameraColdModeFTUDialogText, 0);
+                       R.string.win_NLNokiaCameraColdModeFTUDialogText, null, 0);
 
         final String flag;
         final int title;
         final int body;
-        final int image;
+        /** File name under /vendor/etc/lumiacamera/icons, or null for a page without an image. */
+        final String image;
+        /** Upstream drawable shown when the file is not installed. */
+        final int fallbackImage;
 
-        Page(String flag, int title, int body, int image) {
+        Page(String flag, int title, int body, String image, int fallbackImage) {
             this.flag = flag;
             this.title = title;
             this.body = body;
             this.image = image;
+            this.fallbackImage = fallbackImage;
         }
     }
 
@@ -168,9 +172,22 @@ public final class FtuOverlayView extends FrameLayout {
     }
 
     private void showPage() {
-        icon.setVisibility(page.image != 0 ? VISIBLE : GONE);
-        if (page.image != 0) {
-            icon.setImageResource(page.image);
+        icon.setVisibility(page.image != null ? VISIBLE : GONE);
+        if (page.image != null) {
+            android.graphics.Bitmap bitmap = null;
+            java.io.File file = WinAssets.icon(page.image);
+            if (WinAssets.usable(file)) {
+                try {
+                    bitmap = android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath());
+                } catch (RuntimeException | OutOfMemoryError e) {
+                    bitmap = null;
+                }
+            }
+            if (bitmap != null) {
+                icon.setImageBitmap(bitmap);
+            } else {
+                icon.setImageResource(page.fallbackImage); // asset not installed: upstream drawable
+            }
         }
         heading.setText(page.title != 0 ? getContext().getText(page.title) : "");
         body.setText(page.body);

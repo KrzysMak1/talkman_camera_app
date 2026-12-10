@@ -254,6 +254,7 @@ public final class CurvedSliderView extends View {
     }
 
     private void drawGlyph(Canvas canvas, String glyph, float x, float y, float size) {
+        glyph = WinFonts.glyph(glyph);
         paint.setTypeface(WinFonts.CAM.get(getContext()));
         paint.setTextSize(size);
         paint.getTextBounds(glyph, 0, glyph.length(), inkBounds);

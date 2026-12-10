@@ -44,6 +44,8 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.hardware.display.DisplayManager;
+import android.media.AudioManager;
+import android.media.MediaActionSound;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
@@ -1337,10 +1339,9 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         soundPoolManager.initSound();
         soundPoolManager.loadSound(R.raw.mybeep);
         soundPoolManager.loadSound(R.raw.mybeep_hi);
-        // Windows Camera sounds (\Windows\Media of the phone's Windows image)
-        for (int id : new int[]{R.raw.win_shutter, R.raw.win_shutterstart, R.raw.win_shutterstop,
-                R.raw.win_videostart, R.raw.win_videostop, R.raw.win_aflock}) {
-            soundPoolManager.loadSound(id);
+        // Windows Camera sounds, installed by the ROM under /vendor/etc/lumiacamera/sounds (optional)
+        for (WinSound sound : WinSound.values()) {
+            soundPoolManager.loadSoundFile(sound.key(), sound.file());
         }
 
         resetCachedSystemOrientation(); // just in case?
@@ -1527,6 +1528,10 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         applicationInterface.getGyroSensor().disableSensors();
         applicationInterface.getImageSaver().onPause();
         soundPoolManager.releaseSound();
+        if (fallbackSounds != null) {
+            fallbackSounds.release();
+            fallbackSounds = null;
+        }
         applicationInterface.clearLastImages(); // this should happen when pausing the preview, but call explicitly just to be safe
         applicationInterface.getDrawPreview().clearGhostImage();
         preview.onPause();
@@ -4968,7 +4973,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
 
         this.last_continuous_fast_burst = continuous_fast_burst;
         if (continuous_fast_burst) {
-            playWindowsSound(R.raw.win_shutterstart); // Windows burst start (assumed from the file name; check SND_burst)
+            playWindowsSound(WinSound.SHUTTER_START); // Windows burst start (assumed from the file name; check SND_burst)
         }
         if( !photo_snapshot && preview.isVideo() && !preview.isVideoRecording() && LumiaVideoLimits.inCall(this) ) {
             // R27: Windows "Can't record video" during a phone call
@@ -5757,11 +5762,35 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
                 && applicationInterface.getPhotoMode() != MyApplicationInterface.PhotoMode.Panorama;
     }
 
-    public void playWindowsSound(int resource) {
+    private MediaActionSound fallbackSounds;
+
+    private void playFallbackSound(WinSound sound) {
+        if (sound.fallback < 0) {
+            return;
+        }
+        try {
+            AudioManager audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (audioManager != null && audioManager.getRingerMode() != AudioManager.RINGER_MODE_NORMAL) {
+                return;
+            }
+            if (fallbackSounds == null) {
+                fallbackSounds = new MediaActionSound();
+            }
+            fallbackSounds.play(sound.fallback);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "fallback sound failed", e);
+        }
+    }
+
+    public void playWindowsSound(WinSound sound) {
         // review 23.11 #4: Capture callbacks can arrive off the main thread, including during pause.
         runOnUiThread(() -> {
             if (!app_is_paused && windowsSoundsOn()) {
-                soundPoolManager.playSound(resource);
+                if (soundPoolManager.hasSound(sound.key())) {
+                    soundPoolManager.playSound(sound.key());
+                } else {
+                    playFallbackSound(sound); // asset not installed: upstream/system camera sound
+                }
             }
         });
     }
@@ -6390,7 +6419,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             Log.d(TAG, "takePhotoButtonLongClickCancelled");
         if( preview.getCameraController() != null && preview.getCameraController().isContinuousBurstInProgress() ) {
             preview.getCameraController().stopContinuousBurst();
-            playWindowsSound(R.raw.win_shutterstop);
+            playWindowsSound(WinSound.SHUTTER_STOP);
         }
     }
 

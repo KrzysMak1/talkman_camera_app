@@ -23,7 +23,7 @@ final class SdCardIconView extends TextView {
     SdCardIconView(Context context) {
         super(context);
         setTypeface(WinFonts.MDL2.get(context));
-        setText("\uE7F1");
+        setText(WinFonts.glyph("\uE7F1"));
         setTextColor(WinPalette.GLYPH);
         setTextSize(TypedValue.COMPLEX_UNIT_PX, Epx.px(context, 25));
         setGravity(Gravity.CENTER);

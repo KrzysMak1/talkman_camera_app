@@ -2240,7 +2240,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
     @Override
     public void startingVideo() {
         // review 23.11 #13: Play the start cue before the recorder starts.
-        main_activity.playWindowsSound(R.raw.win_videostart);
+        main_activity.playWindowsSound(WinSound.VIDEO_START);
         if( sharedPreferences.getBoolean(PreferenceKeys.LockVideoPreferenceKey, false) ) {
             main_activity.lockScreen();
         }
@@ -2575,7 +2575,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public void stoppedVideo(final VideoMethod video_method, final Uri uri, final String filename) {
-        main_activity.playWindowsSound(R.raw.win_videostop);
+        main_activity.playWindowsSound(WinSound.VIDEO_STOP);
         if( MyDebug.LOG ) {
             Log.d(TAG, "stoppedVideo");
             Log.d(TAG, "video_method " + video_method);
@@ -3010,7 +3010,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         LumiaWindowsArc.captureStarted();
         drawPreview.onCaptureStarted();
         if( !main_activity.lastContinuousFastBurst() )
-            main_activity.playWindowsSound(R.raw.win_shutter);
+            main_activity.playWindowsSound(WinSound.SHUTTER);
 
         if( getPhotoMode() == PhotoMode.X_Night ) {
             main_activity.getPreview().showToast(null, R.string.preference_nr_mode_low_light_message, true);

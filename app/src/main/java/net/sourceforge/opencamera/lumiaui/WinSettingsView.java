@@ -432,7 +432,7 @@ final class WinSettingsView extends ScrollView {
             canvas.drawText(shown.toString(), textX, 20.75f * k, paint);
             paint.setTypeface(WinFonts.MDL2.get(getContext()));
             paint.setTextSize(12 * k);
-            String chevron = ""; // Segoe MDL2 ChevronDown
+            String chevron = WinFonts.glyph(""); // Segoe MDL2 ChevronDown
             float cw = paint.measureText(chevron);
             canvas.drawText(chevron, w - 10.75f * k - cw, 20.75f * k, paint);
         }
