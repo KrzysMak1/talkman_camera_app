@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Timer;
@@ -26,6 +27,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -98,6 +100,12 @@ public class MyApplicationInterface extends BasicApplicationInterface {
     public final static int max_panorama_pics_c = 10; // if we increase this, review against memory requirements under MainActivity.supportsPanorama()
     private boolean panorama_pic_accepted; // whether the last panorama picture was accepted, or else needs to be retaken
     private boolean panorama_dir_left_to_right = true; // direction of panorama (set after we've captured two images)
+    // wp_ss_20261124_0059–0062 preview strip. Bound its sampled JPEGs independently of capture resolution.
+    private static final int WINDOWS_PANORAMA_PREVIEW_MAX_EDGE = 384;
+    // Added from the picture callback, drawn on the UI thread: copy-on-write avoids concurrent modification.
+    private final List<Bitmap> windowsPanoramaFrames = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<Bitmap> windowsPanoramaFramesView = Collections.unmodifiableList(windowsPanoramaFrames);
+    private volatile boolean windowsPanoramaFrameRejected;
 
     private File last_video_file = null;
     private Uri last_video_file_uri = null;
@@ -110,6 +118,17 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     // store to avoid calling PreferenceManager.getDefaultSharedPreferences() repeatedly
     private final SharedPreferences sharedPreferences;
+    private final SharedPreferences.OnSharedPreferenceChangeListener richCaptureListener = this::richCapturePreferenceChanged;
+
+    private void richCapturePreferenceChanged(SharedPreferences prefs, String key) {
+        if (key == null || main_activity.getPreview() == null) return;
+        int camera = main_activity.getPreview().getCameraId();
+        if (key.equals(LumiaControls.key(camera, "rich_capture"))
+                || key.equals(LumiaControls.key(camera, "dynamic_flash"))
+                || key.equals(LumiaWindowsArc.PREF_RICH_CAPTURE)
+                || key.equals(LumiaWindowsArc.PREF_DYNAMIC_FLASH))
+            lumiaArcWantsRaw();
+    }
 
     private enum LastImagesType {
         FILE,
@@ -187,6 +206,9 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         this.imageSaver.start();
 
         this.reset(false);
+        if ("talkman".equals(Build.DEVICE) && (LumiaWindowsArc.hdrSelector() || LumiaWindowsArc.lowLightFusion()
+                || LumiaWindowsArc.flag("persist.debug.lumia.fnf_order")))
+            sharedPreferences.registerOnSharedPreferenceChangeListener(richCaptureListener);
         if( savedInstanceState != null ) {
             // load the things we saved in onSaveInstanceState().
             if( MyDebug.LOG )
@@ -232,6 +254,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
     }
 
     void onDestroy() {
+        sharedPreferences.unregisterOnSharedPreferenceChangeListener(richCaptureListener);
         if( MyDebug.LOG )
             Log.d(TAG, "onDestroy");
         if( drawPreview != null ) {
@@ -956,15 +979,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         }
 
         String video_max_duration_value = sharedPreferences.getString(PreferenceKeys.VideoMaxDurationPreferenceKey, "0");
-        long video_max_duration;
-        try {
-            video_max_duration = (long)Integer.parseInt(video_max_duration_value) * 1000;
-        }
-        catch(NumberFormatException e) {
-            MyDebug.logStackTrace(TAG, "failed to parse preference_video_max_duration value: " + video_max_duration_value, e);
-            video_max_duration = 0;
-        }
-        return video_max_duration;
+        // R27: Windows Lumia Camera limits videos to 3 hours; "0" (no limit in Open Camera) means that limit
+        return LumiaVideoLimits.maxDurationMs(video_max_duration_value);
     }
 
     @Override
@@ -1173,6 +1189,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
     public boolean getShutterSoundPref() {
         if( getPhotoMode() == PhotoMode.Panorama )
             return false;
+        if( main_activity.isWindowsCameraUi() )
+            return false; // system camera sounds off: the Windows sounds are played by MainActivity.playWindowsSound
         return sharedPreferences.getBoolean(PreferenceKeys.ShutterSoundPreferenceKey, true);
     }
 
@@ -1201,11 +1219,24 @@ public class MyApplicationInterface extends BasicApplicationInterface {
     public String getRepeatPref() {
         if( getPhotoMode() == MyApplicationInterface.PhotoMode.Panorama )
             return "1"; // don't support repeat with panorama
+        if( lumiaIntervalActive() )
+            return "unlimited"; // R20 "Poklatkowe": photos until the camera button is pressed again
         return sharedPreferences.getString(PreferenceKeys.RepeatModePreferenceKey, "1");
+    }
+
+    /** R20 Windows "Poklatkowe" (interval): with the timer on, photos are taken every timer period until the
+     * camera button is pressed again. */
+    private boolean lumiaIntervalActive() {
+        if( isVideoCaptureIntent() || isImageCaptureIntent() || main_activity.getPreview() == null || main_activity.getPreview().isVideo() )
+            return false;
+        int id = main_activity.getPreview().getCameraId();
+        return "true".equals(LumiaControls.value(id, "interval", "false")) && getTimerPref() > 0;
     }
 
     @Override
     public long getRepeatIntervalPref() {
+        if( lumiaIntervalActive() )
+            return getTimerPref();
         String timer_value = sharedPreferences.getString(PreferenceKeys.RepeatIntervalPreferenceKey, "0");
         long timer_delay;
         try {
@@ -1843,6 +1874,36 @@ public class MyApplicationInterface extends BasicApplicationInterface {
      *  getting the bitmap for the thumbnail and pause preview option; we simply don't do any post-
      *  processing or saving on the JPEG.
      */
+    /** Lumia: capture the same frame's RAW for original Windows ARC processing
+     *  (Camera2, standard photo mode, background saving, not capture intents/video). */
+    public boolean lumiaArcWantsRaw() {
+        PhotoMode mode = getPhotoMode();
+        boolean wants = LumiaWindowsArc.enabled(main_activity) && main_activity.getPreview().usingCamera2API() &&
+                (mode == PhotoMode.Standard || mode == PhotoMode.HDR) && !isImageCaptureIntent() &&
+                !main_activity.getPreview().isVideo() && saveInBackground(false);
+        LumiaWindowsArc.hdrActive = wants && mode == PhotoMode.HDR;
+        int lumia_cam = main_activity.getPreview().getCameraController() != null ? main_activity.getPreview().getCameraController().getCameraId() : 0;
+        LumiaWindowsArc.richCaptureActive = wants && mode == PhotoMode.Standard && sharedPreferences.getBoolean(LumiaWindowsArc.PREF_RICH_CAPTURE, true)
+                && !"off".equals(LumiaControls.value(lumia_cam, "rich_capture", "auto"));
+        // Lumia Living Images (catalogue living_images, default on as in the Windows Lumia Camera)
+        LumiaLivingImage.wanted = wants && (mode == PhotoMode.Standard || mode == PhotoMode.HDR) && LumiaLivingImage.optionOn(lumia_cam);
+        LumiaLivingImage.front = main_activity.getPreview().getCameraController() != null
+                && main_activity.getPreview().getCameraController().getFacing() == CameraController.Facing.FACING_FRONT;
+        // Windows 3A multiframe mode: HDR (3) in the HDR photo mode, Auto (0) for Rich Capture, else OFF (1)
+        if (LumiaWindowsArc.enabled(main_activity) && main_activity.getPreview().usingCamera2API()) {
+            CameraController controller = main_activity.getPreview().getCameraController();
+            int modeRequest = LumiaWindowsArc.hdrActive ? 3 : LumiaWindowsArc.richCaptureActive ? 0 : 1;
+            if (LumiaWindowsArc.hdrSelector() || LumiaWindowsArc.lowLightFusion()) {
+                if (controller != null) LumiaWindowsArc.requestCapturePlan(controller, String.valueOf(lumia_cam), modeRequest);
+            } else {
+                LumiaWindowsArc.requestMultiframeMode(String.valueOf(lumia_cam), modeRequest);
+            }
+        }
+        LumiaWindowsArc.fnfActive = wants && mode == PhotoMode.Standard && sharedPreferences.getBoolean(LumiaWindowsArc.PREF_DYNAMIC_FLASH, true)
+                && !"off".equals(LumiaControls.value(lumia_cam, "dynamic_flash", "auto"));
+        return wants;
+    }
+
     @Override
     public RawPref getRawPref() {
         PhotoMode photo_mode = getPhotoMode();
@@ -1964,6 +2025,9 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public void cameraSetup() {
+        if ("talkman".equals(Build.DEVICE) && (LumiaWindowsArc.hdrSelector() || LumiaWindowsArc.lowLightFusion()
+                || LumiaWindowsArc.flag("persist.debug.lumia.fnf_order")))
+            lumiaArcWantsRaw();
         main_activity.cameraSetup();
         drawPreview.clearContinuousFocusMove();
         // Need to cause drawPreview.updateSettings(), otherwise icons like HDR won't show after force-restart, because we only
@@ -2021,6 +2085,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             return;
         }
         gyroSensor.stopRecording();
+        windowsPanoramaFrames.clear();
+        windowsPanoramaFrameRejected = false;
         clearPanoramaPoint();
         if( is_cancelled ) {
             imageSaver.flushImageBatch();
@@ -2029,6 +2095,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         View cancelPanoramaButton = main_activity.findViewById(R.id.cancel_panorama);
         cancelPanoramaButton.setVisibility(View.GONE);
         main_activity.getMainUI().showGUI(); // refresh UI icons now that we've stopped panorama
+        main_activity.refreshCameraPageOverlay();
     }
 
     private void setNextPanoramaPoint(boolean repeat) {
@@ -2126,6 +2193,41 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         return panorama_pics_per_screen;
     }
 
+    /** UI-thread view of sampled thumbnails from accepted panorama frames. */
+    public List<Bitmap> getWindowsPanoramaFrames() {
+        return windowsPanoramaFramesView;
+    }
+
+    public boolean isWindowsPanoramaFrameRejected() {
+        return windowsPanoramaFrameRejected;
+    }
+
+    public float getWindowsPanoramaPitchError() {
+        // Both directions are offered by the engine for the second shot. Use the left target
+        // if its callback selected it. Subsequent points have only the committed target.
+        return gyroSensor.getTargetPitchError(n_panorama_pics == 1 && !panorama_dir_left_to_right ? 1 : 0);
+    }
+
+    private void addWindowsPanoramaFrame(byte[] jpeg) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, options);
+        int longestEdge = Math.max(options.outWidth, options.outHeight);
+        if (longestEdge <= 0) {
+            return;
+        }
+        options.inSampleSize = 1;
+        while ((longestEdge - 1) / options.inSampleSize >= WINDOWS_PANORAMA_PREVIEW_MAX_EDGE) {
+            options.inSampleSize *= 2;
+        }
+        options.inJustDecodeBounds = false;
+        options.inPreferredConfig = Bitmap.Config.RGB_565;
+        Bitmap frame = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, options);
+        if (frame != null) {
+            windowsPanoramaFrames.add(ImageUtils.rotateForExif(frame, jpeg));
+        }
+    }
+
     @Override
     public void touchEvent(MotionEvent event) {
         main_activity.getMainUI().closeExposureUI();
@@ -2137,6 +2239,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public void startingVideo() {
+        // review 23.11 #13: Play the start cue before the recorder starts.
+        main_activity.playWindowsSound(R.raw.win_videostart);
         if( sharedPreferences.getBoolean(PreferenceKeys.LockVideoPreferenceKey, false) ) {
             main_activity.lockScreen();
         }
@@ -2424,6 +2528,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
     public void startedVideo() {
         if( MyDebug.LOG )
             Log.d(TAG, "startedVideo()");
+        LumiaVideoLimits.startGuard(main_activity); // R27: call / thermal / critical battery stop
         if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.N ) {
             if( !( main_activity.getMainUI().inImmersiveMode() && main_activity.usingKitKatImmersiveModeEverything() ) ) {
                 View pauseVideoButton = main_activity.findViewById(R.id.pause_video);
@@ -2451,12 +2556,14 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         }
 
         main_activity.setZoomSticky(false); // don't want the zoom to be sticky while recording video
+        main_activity.refreshCameraPageOverlay();
     }
 
     @Override
     public void stoppingVideo() {
         if( MyDebug.LOG )
             Log.d(TAG, "stoppingVideo()");
+        LumiaVideoLimits.stopGuard();
         main_activity.unlockScreen();
         ImageButton view = main_activity.findViewById(R.id.take_photo);
         view.setImageResource(R.drawable.take_video_selector);
@@ -2468,6 +2575,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public void stoppedVideo(final VideoMethod video_method, final Uri uri, final String filename) {
+        main_activity.playWindowsSound(R.raw.win_videostop);
         if( MyDebug.LOG ) {
             Log.d(TAG, "stoppedVideo");
             Log.d(TAG, "video_method " + video_method);
@@ -2476,6 +2584,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         }
         View pauseVideoButton = main_activity.findViewById(R.id.pause_video);
         pauseVideoButton.setVisibility(View.GONE);
+        main_activity.refreshCameraPageOverlay();
         View takePhotoVideoButton = main_activity.findViewById(R.id.take_photo_when_video_recording);
         takePhotoVideoButton.setVisibility(View.GONE);
         main_activity.getMainUI().setPauseVideoContentDescription(); // just to be safe
@@ -2630,6 +2739,22 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         }
     }
 
+    // review 23.11 #8: Keep the recording URI across activity recreation and gallery updates.
+    private static final String LAST_RECORDED_VIDEO = "lumia_last_recorded_video";
+
+    public Uri getLastRecordedVideoUri() {
+        String uri = sharedPreferences.getString(LAST_RECORDED_VIDEO, null);
+        if( uri == null )
+            return null;
+        Uri video = Uri.parse(uri);
+        try( ParcelFileDescriptor descriptor = getContext().getContentResolver().openFileDescriptor(video, "r") ) {
+            return descriptor != null ? video : null;
+        }
+        catch(IOException | SecurityException e) {
+            return null;
+        }
+    }
+
     boolean broadcastVideo(final VideoMethod video_method, final Uri uri, final String filename) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "broadcastVideo");
@@ -2670,6 +2795,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             }
         }
         if( done ) {
+            Uri recorded = video_method == VideoMethod.FILE ? Uri.fromFile(new File(filename)) : uri;
+            sharedPreferences.edit().putString(LAST_RECORDED_VIDEO, recorded.toString()).apply();
             test_n_videos_scanned++;
             if( MyDebug.LOG )
                 Log.d(TAG, "test_n_videos_scanned is now: " + test_n_videos_scanned);
@@ -2725,8 +2852,15 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         else if( what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "max filesize reached");
-            int message_id = R.string.video_max_filesize;
-            main_activity.getPreview().showToast(null, message_id, true);
+            if( getVideoRestartMaxFileSizeUserPref() ) // Preview restarts recording in a new file (port extra)
+                main_activity.getPreview().showToast(null, R.string.video_max_filesize, true);
+            else // R27: Windows "Start a new video" dialog (recording stopped and saved)
+                LumiaVideoLimits.showFileSizeLimit(main_activity);
+        }
+        else if( what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED && !isVideoCaptureIntent()
+                && LumiaVideoLimits.usesWindowsDuration(sharedPreferences.getString(PreferenceKeys.VideoMaxDurationPreferenceKey, "0")) ) {
+            // R27: the Windows 3 h limit (a user-chosen duration keeps Open Camera's restart behaviour)
+            LumiaVideoLimits.showTimeLimit(main_activity);
         }
         // in versions 1.24 and 1.24, there was a bug where we had "info_" for onVideoError and "error_" for onVideoInfo!
         // fixed in 1.25; also was correct for 1.23 and earlier
@@ -2738,12 +2872,16 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public void onFailedStartPreview() {
-        main_activity.getPreview().showToast(null, R.string.failed_to_start_camera_preview);
+        if( !main_activity.showWindowsError(R.string.win_WindowsCameraCameraInitExhaustedAllRetriesTitleText,
+                R.string.win_WindowsCameraCameraInitExhaustedAllRetriesMobileText) )
+            main_activity.getPreview().showToast(null, R.string.failed_to_start_camera_preview);
         main_activity.enablePausePreviewOnBackPressedCallback(false); // reenable standard back button behaviour (in case preview was paused due to option to pause preview after taking a photo)
     }
 
     @Override
     public void onCameraError() {
+        if( main_activity.showWindowsError(R.string.win_WindowsCameraCameraInitExhaustedAllRetriesTitleText,
+                R.string.win_WindowsCameraCameraInitExhaustedAllRetriesMobileText) ) return; // Windows ErrorOverlay
         main_activity.getPreview().showToast(null, R.string.camera_error);
     }
 
@@ -2763,7 +2901,10 @@ public class MyApplicationInterface extends BasicApplicationInterface {
                 Log.d(TAG, "error: server died");
             message_id = R.string.video_error_server_died;
         }
-        main_activity.getPreview().showToast(null, message_id);
+        if( message_id == R.string.video_error_unknown )
+            LumiaVideoLimits.showFailed(main_activity); // R27: Windows "Sorry, we weren't able to save the video."
+        else
+            main_activity.getPreview().showToast(null, message_id);
         // in versions 1.24 and 1.24, there was a bug where we had "info_" for onVideoError and "error_" for onVideoInfo!
         // fixed in 1.25; also was correct for 1.23 and earlier
         String debug_value = "error_" + what + "_" + extra;
@@ -2843,6 +2984,12 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         }
         drawPreview.cameraInOperation(in_operation);
         main_activity.getMainUI().showGUI(!in_operation, is_video);
+        if( is_video ) {
+            main_activity.refreshCameraPageOverlayForVideoOperation(in_operation);
+        }
+        else {
+            main_activity.refreshCameraPageOverlay();
+        }
     }
 
     @Override
@@ -2860,7 +3007,10 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             Log.d(TAG, "onCaptureStarted");
         n_capture_images = 0;
         n_capture_images_raw = 0;
+        LumiaWindowsArc.captureStarted();
         drawPreview.onCaptureStarted();
+        if( !main_activity.lastContinuousFastBurst() )
+            main_activity.playWindowsSound(R.raw.win_shutter);
 
         if( getPhotoMode() == PhotoMode.X_Night ) {
             main_activity.getPreview().showToast(null, R.string.preference_nr_mode_low_light_message, true);
@@ -2935,6 +3085,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         this.stopPanorama(true);
         main_activity.getMainUI().closeExposureUI();
         main_activity.getMainUI().destroyPopup(); // need to close popup - and when camera reopened, it may have different settings
+        main_activity.refreshCameraPageOverlay();
         drawPreview.clearContinuousFocusMove();
     }
 
@@ -3482,7 +3633,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             Log.d(TAG, "sample_factor: " + sample_factor);
 
         boolean success;
-        PhotoMode photo_mode = getPhotoMode();
+        PhotoMode photo_mode = LumiaWindowsArc.autoHdrCapture && images.size() == 3 && !main_activity.getPreview().isVideo() ? PhotoMode.HDR : getPhotoMode();
         if( main_activity.getPreview().isVideo() ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "snapshot mode");
@@ -3507,11 +3658,19 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             }
         }
 
+        boolean windowsPanorama = photo_mode == PhotoMode.Panorama && main_activity.isWindowsCameraUi();
+        if (windowsPanorama && !gyroSensor.isRecording()) {
+            // A JPEG already in flight when Back cancelled capture must not recreate the discarded batch.
+            return true;
+        }
         if( !main_activity.is_test && photo_mode == PhotoMode.Panorama && gyroSensor.isRecording() && gyroSensor.hasTarget() && !gyroSensor.isTargetAchieved() ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "ignore panorama image as target no longer achieved!");
             // n.b., gyroSensor.hasTarget() will be false if this is the first picture in the panorama series
             panorama_pic_accepted = false;
+            if (windowsPanorama) {
+                windowsPanoramaFrameRejected = true;
+            }
             success = true; // still treat as success
         }
         else if( photo_mode == PhotoMode.NoiseReduction || photo_mode == PhotoMode.Panorama ) {
@@ -3584,11 +3743,17 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             }
 
             imageSaver.addImageBatch(images.get(0), gyro_rotation_matrix);
+            if (windowsPanorama) {
+                windowsPanoramaFrameRejected = false;
+                addWindowsPanoramaFrame(images.get(0));
+            }
             success = true;
         }
         else {
             ImageSaver.Request.ProcessType processType;
-            if( photo_mode == PhotoMode.DRO || photo_mode == PhotoMode.HDR )
+            if( LumiaWindowsArc.lowLightFrames != null && images.size() == 2 )
+                processType = ImageSaver.Request.ProcessType.WINDOWS_LLF;
+            else if( photo_mode == PhotoMode.DRO || photo_mode == PhotoMode.HDR )
                 processType = ImageSaver.Request.ProcessType.HDR;
             else if( photo_mode == PhotoMode.X_Night )
                 processType = ImageSaver.Request.ProcessType.X_NIGHT;
@@ -3667,6 +3832,10 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
         List<byte []> images = new ArrayList<>();
         images.add(data);
+        if( lumiaArcWantsRaw() && n_capture_images == 1 && getPhotoMode() == PhotoMode.Standard )
+            LumiaWindowsArc.tagJpeg(data);
+        if( LumiaLivingImage.wanted && n_capture_images == 1 )
+            LumiaLivingImage.tagJpeg(data);
 
         boolean success = saveImage(false, images, current_date, location);
 
@@ -3678,6 +3847,15 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public boolean onBurstPictureTaken(List<byte []> images, Date current_date, Location location) {
+        if (LumiaWindowsArc.lowLightFrames != null && images.size() == 2) {
+            LumiaWindowsArc.tagBurst(images);
+            if (LumiaLivingImage.wanted) LumiaLivingImage.tagJpeg(images.get(0));
+            return saveImage(false, images, current_date, location);
+        }
+        if( lumiaArcWantsRaw() && (getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdrCapture) && images.size() == 3 )
+            LumiaWindowsArc.tagBurst(images);
+        if( LumiaLivingImage.wanted && images.size() == 3 )
+            LumiaLivingImage.tagJpeg(images.get(0));
         if( MyDebug.LOG )
             Log.d(TAG, "onBurstPictureTaken: received " + images.size() + " images");
 
@@ -3689,6 +3867,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             // must be in photo snapshot while recording video mode, only support standard photo mode
             photo_mode = PhotoMode.Standard;
         }
+        else if( LumiaWindowsArc.autoHdrCapture && images.size() == 3 )
+            photo_mode = PhotoMode.HDR; // Windows Rich Capture chose HDR for this still
         if( photo_mode == PhotoMode.HDR ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "HDR mode");
@@ -3720,6 +3900,15 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         if( MyDebug.LOG )
             Log.d(TAG, "n_capture_images_raw is now " + n_capture_images_raw);
 
+        if( lumiaArcWantsRaw() && getPhotoMode() == PhotoMode.Standard && n_capture_images_raw == 1 && raw_image.captureResult != null ) {
+            LumiaWindowsArc.offerRaw(raw_image.getImage(), raw_image.captureResult, raw_image.cameraId);
+            if( getRawPref() == RawPref.RAWPREF_JPEG_ONLY ) {
+                // RAW captured only for Windows processing: no DNG unless the user chose one
+                raw_image.close();
+                return true;
+            }
+        }
+
         boolean do_in_background = saveInBackground(false);
 
         PhotoMode photo_mode = getPhotoMode();
@@ -3747,6 +3936,26 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         if( MyDebug.LOG )
             Log.d(TAG, "onRawBurstPictureTaken");
         System.gc();
+
+        LumiaWindowsArc.BracketFrame[] lowLight = LumiaWindowsArc.lowLightFrames;
+        if (lowLight != null && raw_images.size() == 2) {
+            LumiaWindowsArc.offerLowLightBurst(raw_images, lowLight);
+            if (getRawPref() == RawPref.RAWPREF_JPEG_ONLY) {
+                for (RawImage raw : raw_images) raw.close();
+                return true;
+            }
+        }
+
+        if( lumiaArcWantsRaw() && (getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdrCapture) && raw_images.size() == 3 && raw_images.get(0).captureResult != null ) {
+            List<android.media.Image> imgs = new ArrayList<>();
+            List<android.hardware.camera2.CaptureResult> results = new ArrayList<>();
+            for(RawImage r : raw_images) { imgs.add(r.getImage()); results.add(r.captureResult); }
+            LumiaWindowsArc.offerRawBurst(imgs, results, raw_images.get(0).cameraId);
+            if( getRawPref() == RawPref.RAWPREF_JPEG_ONLY ) {
+                for(RawImage r : raw_images) r.close();
+                return true;
+            }
+        }
 
         boolean do_in_background = saveInBackground(false);
 

@@ -1,0 +1,358 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from the Windows Lumia Camera resources (windows-ref-tools/android_strings.py). -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation,UnusedResources,Typos">
+    <string name="win_AppStoreName" formatted="false">Windows Camera</string>
+    <string name="win_AppStoreNameLumia" formatted="false">Windows Camera for Lumia</string>
+    <string name="win_AppTileString" formatted="false">Camera</string>
+    <string name="win_AppTileStringLumia" formatted="false">Camera</string>
+    <string name="win_AppTitle" formatted="false">Camera</string>
+    <string name="win_AppTitleLumia" formatted="false">Camera for Lumia</string>
+    <string name="win_NLCommonAboutAppNameText" formatted="false">About this app</string>
+    <string name="win_NLCommonMSFTAboutCopyrightText" formatted="false">© 2016 Microsoft Corporation</string>
+    <string name="win_NLCommonMSFTAboutPrivacyText" formatted="false">Privacy Statement</string>
+    <string name="win_NLCommonMSFTAboutTermsText" formatted="false">Terms of Use</string>
+    <string name="win_NLNokiaCamera16To10WidescreenText" formatted="false">16:10</string>
+    <string name="win_NLNokiaCamera16To9WidescreenText" formatted="false">16:9</string>
+    <string name="win_NLNokiaCamera3To2StandardText" formatted="false">3:2</string>
+    <string name="win_NLNokiaCamera4To3StandardText" formatted="false">4:3</string>
+    <string name="win_NLNokiaCameraAboutVersionTextblockText" formatted="false">{0} {1}</string>
+    <string name="win_NLNokiaCameraAdvancedControlsText" formatted="false">Advanced</string>
+    <string name="win_NLNokiaCameraAspectRatioText" formatted="false">Aspect ratio</string>
+    <string name="win_NLNokiaCameraBackUpDialogNotNowButtonText" formatted="false">Not now</string>
+    <string name="win_NLNokiaCameraBackUpDialogText" formatted="false">You can use OneDrive to back up your photos and videos. Do you want to set it up now?</string>
+    <string name="win_NLNokiaCameraBackUpDialogTitleText" formatted="false">Back up to OneDrive</string>
+    <string name="win_NLNokiaCameraBackgroundAudioDialogCancelText" formatted="false">Cancel</string>
+    <string name="win_NLNokiaCameraBackgroundAudioDialogMuteText" formatted="false">Mute camera</string>
+    <string name="win_NLNokiaCameraBackgroundAudioDialogText" formatted="false">It seems like you’re listening to audio. Do you want to mute video playback for now?</string>
+    <string name="win_NLNokiaCameraBackgroundAudioDialogTitleText" formatted="false">Background audio</string>
+    <string name="win_NLNokiaCameraBasicControlsText" formatted="false">Basic</string>
+    <string name="win_NLNokiaCameraBetaNotSupportedText" formatted="false">Lumia Camera Beta is not supported on this phone. Go to Store and get the official version of Lumia Camera.</string>
+    <string name="win_NLNokiaCameraBetaNotSupportedTitleText" formatted="false">Your phone isn’t supported</string>
+    <string name="win_NLNokiaCameraBracketingCountTitleText" formatted="false">Number of photos to take</string>
+    <string name="win_NLNokiaCameraBracketingCountValue1Text" formatted="false">{0} photos</string>
+    <string name="win_NLNokiaCameraBracketingMergeToHDRText" formatted="false">Merge to HDR image</string>
+    <string name="win_NLNokiaCameraBracketingOffText" formatted="false">Bracketing off</string>
+    <string name="win_NLNokiaCameraBracketingOnText" formatted="false">Bracketing on</string>
+    <string name="win_NLNokiaCameraBracketingRangeTitleText" formatted="false">Exposure range</string>
+    <string name="win_NLNokiaCameraBracketingRangeValue1Text" formatted="false">-0.5 EV to +0.5 EV</string>
+    <string name="win_NLNokiaCameraBracketingRangeValue2Text" formatted="false">-1 EV to +1 EV</string>
+    <string name="win_NLNokiaCameraBracketingRangeValue3Text" formatted="false">-2 EV to +2 EV</string>
+    <string name="win_NLNokiaCameraBracketingRangeValue4Text" formatted="false">-3 EV to +3 EV</string>
+    <string name="win_NLNokiaCameraCameraEnumeratorText" formatted="false">Camera {0}</string>
+    <string name="win_NLNokiaCameraCameraRollRemovedText" formatted="false">You can’t take pictures without a Camera Roll, but it looks like you removed yours from this device. To fix this, reconnect the USB or SD card where you moved your Camera Roll.</string>
+    <string name="win_NLNokiaCameraCameraRollText" formatted="false">Camera roll</string>
+    <string name="win_NLNokiaCameraCaptureAcceptButtonText" formatted="false">Accept</string>
+    <string name="win_NLNokiaCameraCaptureCropButtonText" formatted="false">Crop</string>
+    <string name="win_NLNokiaCameraCaptureCropCancelButtonText" formatted="false">Cancel</string>
+    <string name="win_NLNokiaCameraCaptureCropOkButtonText" formatted="false">OK</string>
+    <string name="win_NLNokiaCameraCaptureImageText" formatted="false">Capture image</string>
+    <string name="win_NLNokiaCameraCaptureRetakeButtonText" formatted="false">Retake</string>
+    <string name="win_NLNokiaCameraCaptureTrimButtonText" formatted="false">Trim</string>
+    <string name="win_NLNokiaCameraCardGenericErrorDialogCodeText" formatted="false">If you need it, here\'s the error code: {0}</string>
+    <string name="win_NLNokiaCameraCardGenericErrorDialogTitleText" formatted="false">Something went wrong</string>
+    <string name="win_NLNokiaCameraCardTooSlowDialogText" formatted="false">Your memory card can\'t save data fast enough. Try choosing another save location in settings.</string>
+    <string name="win_NLNokiaCameraCardTooSlowDialogTitleText" formatted="false">Memory card too slow</string>
+    <string name="win_NLNokiaCameraCloseControlsText" formatted="false">Close controls</string>
+    <string name="win_NLNokiaCameraCloseSomeAppsDialogText" formatted="false">Can’t open the camera. Close some apps and try again.</string>
+    <string name="win_NLNokiaCameraColdModeFTUDialogText" formatted="false">Some camera features won\'t work until it warms up.</string>
+    <string name="win_NLNokiaCameraColdModeFTUDialogTitleText" formatted="false">Brrr! It\'s cold!</string>
+    <string name="win_NLNokiaCameraCopyrightNokiaCopyrightText" formatted="false">© 2016 Microsoft Mobile. All rights reserved.</string>
+    <string name="win_NLNokiaCameraCrosshairsText" formatted="false">Crosshairs</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsAspectRatioText" formatted="false">Aspect ratio</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsEVText" formatted="false">Exposure compensation</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsFlashText" formatted="false">Flash</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsFocusText" formatted="false">Manual focus</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsFrontCameraText" formatted="false">Change camera</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsHDRText" formatted="false">HDR</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsISOText" formatted="false">ISO</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsLensesText" formatted="false">Lenses</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsNoneText" formatted="false">None</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsRichShotText" formatted="false">Rich capture</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsShutterSpeedText" formatted="false">Shutter speed</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsSlowMotionText" formatted="false">Slow motion</string>
+    <string name="win_NLNokiaCameraDashboardCustomSlotsWhiteBalanceText" formatted="false">White balance</string>
+    <string name="win_NLNokiaCameraDashboardModeTitleText" formatted="false">Show on camera screen</string>
+    <string name="win_NLNokiaCameraDefaultCameraDialogText" formatted="false">You can open the camera directly with the camera key.</string>
+    <string name="win_NLNokiaCameraDefaultCameraDialogTitleText" formatted="false">Set as default camera?</string>
+    <string name="win_NLNokiaCameraDialogAllowButtonText" formatted="false">Allow</string>
+    <string name="win_NLNokiaCameraDialogBackupButtonText" formatted="false">Back up</string>
+    <string name="win_NLNokiaCameraDigitalStabilisationAutoText" formatted="false">Auto</string>
+    <string name="win_NLNokiaCameraDigitalStabilisationOffText" formatted="false">Off</string>
+    <string name="win_NLNokiaCameraDigitalStabilisationText" formatted="false">Digital video stabilization</string>
+    <string name="win_NLNokiaCameraDriverErrorDialogText" formatted="false">It looks like there’s something wrong with your camera. Check the manufacturer’s website for help.</string>
+    <string name="win_NLNokiaCameraDualCaptureDNGText" formatted="false">JPEG + DNG ({0} MP)</string>
+    <string name="win_NLNokiaCameraDualCaptureJPG40DNGText" formatted="false">JPEG ({0} MP) + DNG ({1} MP)</string>
+    <string name="win_NLNokiaCameraDualCaptureOffText" formatted="false">JPEG ({0} MP)</string>
+    <string name="win_NLNokiaCameraDualCaptureText" formatted="false">Image size for main camera</string>
+    <string name="win_NLNokiaCameraEVInfoText" formatted="false">Brightness</string>
+    <string name="win_NLNokiaCameraFTUExplanationText" formatted="false">See your photos come to life. You can change this in settings.</string>
+    <string name="win_NLNokiaCameraFTUForceUpgrade2Text" formatted="false">Get the upgrade now to enjoy all the great features you\'re used to for your Lumia 1020.</string>
+    <string name="win_NLNokiaCameraFTUForceUpgradeText" formatted="false">Upgrade to start taking fantastic photos.</string>
+    <string name="win_NLNokiaCameraFTULaterButtonText" formatted="false">Maybe later</string>
+    <string name="win_NLNokiaCameraFTULongPressButtonText" formatted="false">OK</string>
+    <string name="win_NLNokiaCameraFTULongPressExplanationText" formatted="false">Set your camera key to record videos when you press and hold it.</string>
+    <string name="win_NLNokiaCameraFTULongPressOverlayText" formatted="false">Change how your camera key works in settings. For now, we just kept it as you are used to!</string>
+    <string name="win_NLNokiaCameraFTULongPressTitleText" formatted="false">VIDEO CAPTURE</string>
+    <string name="win_NLNokiaCameraFTUMoreButtonText" formatted="false">Let’s start</string>
+    <string name="win_NLNokiaCameraFTUSkipOverlayText" formatted="false">You just captured your first Living Image. You can always turn this feature off in settings.</string>
+    <string name="win_NLNokiaCameraFTUSlowMoExplanationText" formatted="false">Create dramatic action videos by slowing down the best parts.</string>
+    <string name="win_NLNokiaCameraFTUSlowMoOKButtonText" formatted="false">Let’s start</string>
+    <string name="win_NLNokiaCameraFTUSlowMoSkipOverlayText" formatted="false">Turn slow motion on and off here</string>
+    <string name="win_NLNokiaCameraFTUSlowMoTitleText" formatted="false">SLOW MOTION</string>
+    <string name="win_NLNokiaCameraFTUTitleText" formatted="false">LIVING IMAGES</string>
+    <string name="win_NLNokiaCameraFTUUpgradeButtonText" formatted="false">Upgrade</string>
+    <string name="win_NLNokiaCameraFTUUpgradeLaterButtonText" formatted="false">Maybe later</string>
+    <string name="win_NLNokiaCameraFlashAutoInfoText" formatted="false">Flash auto</string>
+    <string name="win_NLNokiaCameraFlashOffInfoText" formatted="false">Flash off</string>
+    <string name="win_NLNokiaCameraFlashOnInfoText" formatted="false">Flash on</string>
+    <string name="win_NLNokiaCameraFlickerReductionText" formatted="false">Flicker reduction</string>
+    <string name="win_NLNokiaCameraFocusInfoText" formatted="false">Focus</string>
+    <string name="win_NLNokiaCameraFocusLightAutoText" formatted="false">Auto</string>
+    <string name="win_NLNokiaCameraFocusLightDropdownTitleText" formatted="false">Focus light</string>
+    <string name="win_NLNokiaCameraFocusLightFollowFlashText" formatted="false">Use flash settings</string>
+    <string name="win_NLNokiaCameraFocusLightHelpText" formatted="false">Focus light is set to automatic unless the flash is turned off.</string>
+    <string name="win_NLNokiaCameraFocusLightOffText" formatted="false">Always off</string>
+    <string name="win_NLNokiaCameraFreeSomeSpaceDialogText" formatted="false">There isn’t enough space left to take new photos or videos. Try deleting some photos or videos to make room.</string>
+    <string name="win_NLNokiaCameraFrontCameraInfoText" formatted="false">Front-facing camera</string>
+    <string name="win_NLNokiaCameraGPSLocationLinkText" formatted="false">Choose whether camera can use location info</string>
+    <string name="win_NLNokiaCameraGoldenRatioText" formatted="false">Golden ratio</string>
+    <string name="win_NLNokiaCameraHDRAutoText" formatted="false">HDR auto</string>
+    <string name="win_NLNokiaCameraHDROffText" formatted="false">HDR off</string>
+    <string name="win_NLNokiaCameraHDROnText" formatted="false">HDR on</string>
+    <string name="win_NLNokiaCameraHWKeyBehaviourLongPressBurstText" formatted="false">Photo burst</string>
+    <string name="win_NLNokiaCameraHWKeyBehaviourLongPressSingleText" formatted="false">Disabled</string>
+    <string name="win_NLNokiaCameraHWKeyBehaviourLongPressVideo4KText" formatted="false">4K video</string>
+    <string name="win_NLNokiaCameraHWKeyBehaviourLongPressVideoHDText" formatted="false">Full HD video</string>
+    <string name="win_NLNokiaCameraHWKeyBehaviourLongPressVideoText" formatted="false">Video</string>
+    <string name="win_NLNokiaCameraHWKeyBehaviourTitleText" formatted="false">Press and hold camera button</string>
+    <string name="win_NLNokiaCameraHoldSteadyInfoText" formatted="false">Hold steady</string>
+    <string name="win_NLNokiaCameraISOInfoText" formatted="false">Sensitivity</string>
+    <string name="win_NLNokiaCameraJITCloseButtonText" formatted="false">Got it</string>
+    <string name="win_NLNokiaCameraJITHDRCaptureText" formatted="false">HDR takes better pictures of high contrast scenes.</string>
+    <string name="win_NLNokiaCameraJITLongPress2Text" formatted="false">Want to shoot photos instead? Change the camera key behavior in settings.</string>
+    <string name="win_NLNokiaCameraJITLongPress3Text" formatted="false">Want to record video? Change the camera key behavior in settings.</string>
+    <string name="win_NLNokiaCameraJITLongPressText" formatted="false">Press and hold the camera key to record. You can save the frames as photos.</string>
+    <string name="win_NLNokiaCameraJITRichCaptureText" formatted="false">Rich HDR selects the best settings for a perfect shot.</string>
+    <string name="win_NLNokiaCameraJITSlowMotionText" formatted="false">Slow motion creates dramatic scenes by slowing down movement.</string>
+    <string name="win_NLNokiaCameraKeepVideoAndStillsText" formatted="false">Save the photo and video.</string>
+    <string name="win_NLNokiaCameraLivingImagesTitleText" formatted="false">Capture living images</string>
+    <string name="win_NLNokiaCameraLocationDialogText" formatted="false">The camera uses your system settings for tagging location to your photos and videos.</string>
+    <string name="win_NLNokiaCameraLocationDialogTitleText" formatted="false">Use location</string>
+    <string name="win_NLNokiaCameraLowBatteryDialogText" formatted="false">Your battery is critically low, so we had to stop recording and we\'ve saved your video.</string>
+    <string name="win_NLNokiaCameraLowBatteryDialogTitleText" formatted="false">Recharge me!</string>
+    <string name="win_NLNokiaCameraMemoryBusyDialogTitleText" formatted="false">Close some apps</string>
+    <string name="win_NLNokiaCameraMemoryFullDialogTitleText" formatted="false">Make some space</string>
+    <string name="win_NLNokiaCameraMenuBracketingOffText" formatted="false">Bracketing off</string>
+    <string name="win_NLNokiaCameraMenuBracketingText" formatted="false">Bracketing</string>
+    <string name="win_NLNokiaCameraMenuFrontCameraText" formatted="false">Front-facing camera</string>
+    <string name="win_NLNokiaCameraMenuLensesLinkText" formatted="false">View lenses</string>
+    <string name="win_NLNokiaCameraMenuLensesText" formatted="false">Lenses</string>
+    <string name="win_NLNokiaCameraMenuListOffText" formatted="false">Off</string>
+    <string name="win_NLNokiaCameraMenuListOnText" formatted="false">On</string>
+    <string name="win_NLNokiaCameraMenuRateUsText" formatted="false">Send feedback</string>
+    <string name="win_NLNokiaCameraMenuSettingsLabelText" formatted="false">SETTINGS</string>
+    <string name="win_NLNokiaCameraMenuSettingsText" formatted="false">Settings</string>
+    <string name="win_NLNokiaCameraMenuSlowMotionText" formatted="false">Slow motion</string>
+    <string name="win_NLNokiaCameraMenuTimelapseText" formatted="false">Continue taking photos every {0} seconds until I press the camera button again.</string>
+    <string name="win_NLNokiaCameraMenuTimerDelayTitleText" formatted="false">Delay</string>
+    <string name="win_NLNokiaCameraMenuTimerDelayValueText" formatted="false">{0} seconds</string>
+    <string name="win_NLNokiaCameraMenuTimerOffText" formatted="false">Timer off</string>
+    <string name="win_NLNokiaCameraMenuTimerText" formatted="false">Photo timer</string>
+    <string name="win_NLNokiaCameraModeCameraText" formatted="false">Camera</string>
+    <string name="win_NLNokiaCameraModeVideoText" formatted="false">Video</string>
+    <string name="win_NLNokiaCameraNoCameraDialogText" formatted="false">Make sure your camera is connected and not being used by another app.</string>
+    <string name="win_NLNokiaCameraNoDialogTitleText" formatted="false">Something went wrong</string>
+    <string name="win_NLNokiaCameraNoiseReductionOffText" formatted="false">Off</string>
+    <string name="win_NLNokiaCameraNoiseReductionOnText" formatted="false">On</string>
+    <string name="win_NLNokiaCameraNoiseReductionText" formatted="false">Audio noise reduction</string>
+    <string name="win_NLNokiaCameraOkButtonText" formatted="false">OK</string>
+    <string name="win_NLNokiaCameraOldAppNameTitleText" formatted="false">LUMIA CAMERA</string>
+    <string name="win_NLNokiaCameraOneDriveLinkText" formatted="false">Manage OneDrive upload settings</string>
+    <string name="win_NLNokiaCameraOpenControlsText" formatted="false">Open controls</string>
+    <string name="win_NLNokiaCameraOpenSourceNoticeLinkTextblockText" formatted="false">Open Source Software Notices</string>
+    <string name="win_NLNokiaCameraPermissionDialogTitleText" formatted="false">Give access to camera and microphone</string>
+    <string name="win_NLNokiaCameraPermissionErrorDialogText" formatted="false">This app needs permission to use your camera and microphone in {0}.</string>
+    <string name="win_NLNokiaCameraPermissionErrorDialogVariableText" formatted="false">Settings</string>
+    <string name="win_NLNokiaCameraPolicyErrorText" formatted="false">Your company policy prevents your camera from opening.</string>
+    <string name="win_NLNokiaCameraPolicyErrorTitleText" formatted="false">Can’t open camera</string>
+    <string name="win_NLNokiaCameraPowerline50HzText" formatted="false">50 Hz</string>
+    <string name="win_NLNokiaCameraPowerline60HzText" formatted="false">60 Hz</string>
+    <string name="win_NLNokiaCameraPrivacySettingsLinkText" formatted="false">Change privacy settings</string>
+    <string name="win_NLNokiaCameraProInfoText" formatted="false">Pro</string>
+    <string name="win_NLNokiaCameraProcessingText" formatted="false">Saving...</string>
+    <string name="win_NLNokiaCameraRearCameraInfoText" formatted="false">Main camera</string>
+    <string name="win_NLNokiaCameraRecordVideoText" formatted="false">Record video</string>
+    <string name="win_NLNokiaCameraResolutionText" formatted="false">Video recording</string>
+    <string name="win_NLNokiaCameraRestartExplanationText" formatted="false">The camera isn\'t responding. Restart now to solve the problem.</string>
+    <string name="win_NLNokiaCameraRestartNowButtonText" formatted="false">Restart now</string>
+    <string name="win_NLNokiaCameraRestartTitleText" formatted="false">Restart needed</string>
+    <string name="win_NLNokiaCameraRichCaptureArtisticInPortraitText" formatted="false">Artistic HDR</string>
+    <string name="win_NLNokiaCameraRichCaptureArtisticText" formatted="false">Artistic HDR</string>
+    <string name="win_NLNokiaCameraRichCaptureAutoText" formatted="false">Auto</string>
+    <string name="win_NLNokiaCameraRichCaptureCustomiseText" formatted="false">Customize</string>
+    <string name="win_NLNokiaCameraRichCaptureDefaultText" formatted="false">Blend</string>
+    <string name="win_NLNokiaCameraRichCaptureFlashText" formatted="false">Flash</string>
+    <string name="win_NLNokiaCameraRichCaptureLongExposureText" formatted="false">Long exposure</string>
+    <string name="win_NLNokiaCameraRichCaptureNaturalText" formatted="false">Natural HDR</string>
+    <string name="win_NLNokiaCameraRichCaptureNoFlashText" formatted="false">No flash</string>
+    <string name="win_NLNokiaCameraRichCaptureOffText" formatted="false">Off</string>
+    <string name="win_NLNokiaCameraRichCaptureOnText" formatted="false">On</string>
+    <string name="win_NLNokiaCameraRichCaptureOriginalText" formatted="false">No HDR</string>
+    <string name="win_NLNokiaCameraRichCaptureShortExposureText" formatted="false">Short exposure</string>
+    <string name="win_NLNokiaCameraRichCaptureText" formatted="false">Rich capture</string>
+    <string name="win_NLNokiaCameraRichShotAutoText" formatted="false">Rich capture auto</string>
+    <string name="win_NLNokiaCameraRichShotOffText" formatted="false">Rich capture off</string>
+    <string name="win_NLNokiaCameraRichShotOnText" formatted="false">Rich capture on</string>
+    <string name="win_NLNokiaCameraRuleOfThirdsText" formatted="false">Rule of thirds</string>
+    <string name="win_NLNokiaCameraSaveLocationLinkText" formatted="false">Change where photos and videos are saved</string>
+    <string name="win_NLNokiaCameraSceneAutoText" formatted="false">Auto</string>
+    <string name="win_NLNokiaCameraSettingsButtonText" formatted="false">Settings</string>
+    <string name="win_NLNokiaCameraSettingsGeneralTitleText" formatted="false">Related settings</string>
+    <string name="win_NLNokiaCameraSettingsPhotosTitleText" formatted="false">Photos</string>
+    <string name="win_NLNokiaCameraSettingsVideosTitleText" formatted="false">Videos</string>
+    <string name="win_NLNokiaCameraShutterSpeedInfoText" formatted="false">Shutter speed</string>
+    <string name="win_NLNokiaCameraSlowMotionOffText" formatted="false">Slow motion off</string>
+    <string name="win_NLNokiaCameraSlowMotionOnText" formatted="false">Slow motion on</string>
+    <string name="win_NLNokiaCameraSquareText" formatted="false">Square</string>
+    <string name="win_NLNokiaCameraStopVideoText" formatted="false">Stop video recording</string>
+    <string name="win_NLNokiaCameraTTSCloseSettingsButtonText" formatted="false">Close settings</string>
+    <string name="win_NLNokiaCameraTTSControlButtonText" formatted="false">Button</string>
+    <string name="win_NLNokiaCameraTTSControlSliderText" formatted="false">Slider</string>
+    <string name="win_NLNokiaCameraTTSControlToggleText" formatted="false">Toggle</string>
+    <string name="win_NLNokiaCameraThermalDialogText" formatted="false">Your device is overheating, so we had to stop recording for now. We’ve saved your video, and you can try again in a little while.</string>
+    <string name="win_NLNokiaCameraThermalDialogTitleText" formatted="false">We need to cool down</string>
+    <string name="win_NLNokiaCameraTimerOffText" formatted="false">Timer off</string>
+    <string name="win_NLNokiaCameraTimerOnText" formatted="false">Timer on</string>
+    <string name="win_NLNokiaCameraUpdateNeededCloseButtonText" formatted="false">Close</string>
+    <string name="win_NLNokiaCameraUpdateNeededDialogPart1Text" formatted="false">Camera requires the Windows 10 software update. Your phone automatically notifies you when it\'s available but you can check now by going to Settings &gt; Phone update.</string>
+    <string name="win_NLNokiaCameraUpdateNeededDialogPart2Text" formatted="false">Follow the instructions on your phone to check for and install any available updates.</string>
+    <string name="win_NLNokiaCameraUpdateNeededHeaderText" formatted="false">Update your phone</string>
+    <string name="win_NLNokiaCameraVideoSizeLimitDialogText" formatted="false">The file size is too large to continue recording. Your video has been saved.</string>
+    <string name="win_NLNokiaCameraVideoSizeLimitDialogTitleText" formatted="false">Size limit reached</string>
+    <string name="win_NLNokiaCameraVideoTorchOffText" formatted="false">Video light off</string>
+    <string name="win_NLNokiaCameraVideoTorchOnText" formatted="false">Video light on</string>
+    <string name="win_NLNokiaCameraViewfindGridOffText" formatted="false">Off</string>
+    <string name="win_NLNokiaCameraViewfindGridText" formatted="false">Framing grid</string>
+    <string name="win_NLNokiaCameraWBCloudyText" formatted="false">Cloudy</string>
+    <string name="win_NLNokiaCameraWBDaylightText" formatted="false">Daylight</string>
+    <string name="win_NLNokiaCameraWBFluorescentText" formatted="false">Fluorescent</string>
+    <string name="win_NLNokiaCameraWBLightbulbText" formatted="false">Incandescent</string>
+    <string name="win_NLNokiaCameraWBShadeText" formatted="false">Shade</string>
+    <string name="win_NLNokiaCameraWebCamText" formatted="false">Camera {0}</string>
+    <string name="win_NLNokiaCameraWhiteBalanceInfoText" formatted="false">White balance</string>
+    <string name="win_NTNokiaCameraFrameRateText" formatted="false">{0}x{1}p/{2} fps </string>
+    <string name="win_NTNokiaCameraRockFrameRate1Text" formatted="false">FWVGA (848x480)</string>
+    <string name="win_NTNokiaCameraRockFrameRate2Text" formatted="false">VGA (640x480)</string>
+    <string name="win_NTNokiaCameraRockFrameRate3Text" formatted="false">QVGA (320x240)</string>
+    <string name="win_ResourceFlowDirection" formatted="false">LeftToRight</string>
+    <string name="win_ResourceLanguage" formatted="false">en-US</string>
+    <string name="win_WindowsCameraAccessibilityCaptureButtonActionDescription" formatted="false">Take {0}</string>
+    <string name="win_WindowsCameraAccessibilityCaptureButtonModePanorama" formatted="false">Panorama</string>
+    <string name="win_WindowsCameraAccessibilityCaptureButtonModePhoto" formatted="false">Photo</string>
+    <string name="win_WindowsCameraAccessibilityCaptureButtonModeSwitch" formatted="false">Switch to {0} mode</string>
+    <string name="win_WindowsCameraAccessibilityCaptureButtonModeVideo" formatted="false">Video</string>
+    <string name="win_WindowsCameraAccessibilityCaptureButtonPanorama" formatted="false">Panorama</string>
+    <string name="win_WindowsCameraAccessibilityCaptureButtonPauseVideoRecording" formatted="false">Pause video recording</string>
+    <string name="win_WindowsCameraAccessibilityCaptureButtonPhoto" formatted="false">Photo</string>
+    <string name="win_WindowsCameraAccessibilityCaptureButtonResumeVideoRecording" formatted="false">Resume video recording</string>
+    <string name="win_WindowsCameraAccessibilityCaptureButtonVideo" formatted="false">Video</string>
+    <string name="win_WindowsCameraAccessibilityExposureAuto" formatted="false">auto</string>
+    <string name="win_WindowsCameraAccessibilityExposureLevel" formatted="false">{0}%</string>
+    <string name="win_WindowsCameraAccessibilityFeatureDisabledText" formatted="false">{0} disabled</string>
+    <string name="win_WindowsCameraAccessibilityManualControlsHide" formatted="false">Hide manual controls</string>
+    <string name="win_WindowsCameraAccessibilityManualControlsShow" formatted="false">Show manual controls</string>
+    <string name="win_WindowsCameraAccessibilityManualFocusAuto" formatted="false">auto</string>
+    <string name="win_WindowsCameraAccessibilityManualFocusInfinite" formatted="false">infinity</string>
+    <string name="win_WindowsCameraAccessibilityManualFocusLevel" formatted="false">{0}%</string>
+    <string name="win_WindowsCameraAccessibilityPanoramaCaptured" formatted="false">Panorama captured</string>
+    <string name="win_WindowsCameraAccessibilityPhotoCaptured" formatted="false">Picture captured</string>
+    <string name="win_WindowsCameraAccessibilityStopCapture" formatted="false">Stop taking {0}</string>
+    <string name="win_WindowsCameraAccessibilityStopCapturePanorama" formatted="false">Panorama</string>
+    <string name="win_WindowsCameraAccessibilityStopCaptureVideo" formatted="false">Video</string>
+    <string name="win_WindowsCameraAccessibilityTorchDescription" formatted="false">Video light</string>
+    <string name="win_WindowsCameraAccessibilityTrimEnd" formatted="false">end</string>
+    <string name="win_WindowsCameraAccessibilityTrimSeek" formatted="false">playback</string>
+    <string name="win_WindowsCameraAccessibilityTrimStart" formatted="false">start</string>
+    <string name="win_WindowsCameraAccessibilityTrimVideoHourPlural" formatted="false">{0} hours</string>
+    <string name="win_WindowsCameraAccessibilityTrimVideoHourSingle" formatted="false">{0} hour</string>
+    <string name="win_WindowsCameraAccessibilityTrimVideoMinutePlural" formatted="false">{0} minutes</string>
+    <string name="win_WindowsCameraAccessibilityTrimVideoMinuteSingle" formatted="false">{0} minute</string>
+    <string name="win_WindowsCameraAccessibilityTrimVideoPlay" formatted="false">play</string>
+    <string name="win_WindowsCameraAccessibilityTrimVideoSecondPlural" formatted="false">{0} seconds</string>
+    <string name="win_WindowsCameraAccessibilityTrimVideoSecondSingle" formatted="false">{0} second</string>
+    <string name="win_WindowsCameraAccessibilityTrimVideoSliderPosition" formatted="false">{0} position, slider at {1}</string>
+    <string name="win_WindowsCameraAccessibilityTrimVideoTrimmedDuration" formatted="false">{0} position, trimmed duration {1}</string>
+    <string name="win_WindowsCameraAccessibilityVideoCaptured" formatted="false">Video captured</string>
+    <string name="win_WindowsCameraAccessibilityZoomLevel" formatted="false">Zoom {0}%</string>
+    <string name="win_WindowsCameraAccessibilityZoomViewfinder" formatted="false">Viewfinder image, scroll to zoom</string>
+    <string name="win_WindowsCameraAppAlreadyRunningInAnotherWindowText" formatted="false">It looks like another app is using the camera already. </string>
+    <string name="win_WindowsCameraAppAlreadyRunningInAnotherWindowTitleText" formatted="false">Close other apps</string>
+    <string name="win_WindowsCameraAppLaunchRejectedDueToMissingDependenciesText" formatted="false">To use the camera, you need the Media Feature Pack for N and KN versions of Windows 10. Search the web to download and install this feature pack on your PC.</string>
+    <string name="win_WindowsCameraAppLaunchRejectedDueToMissingDependenciesTitleText" formatted="false">You need a media feature pack</string>
+    <string name="win_WindowsCameraCameraInitExhaustedAllRetriesDesktopText" formatted="false">If you\'re sure the camera is connected and installed properly, try checking for updated drivers.</string>
+    <string name="win_WindowsCameraCameraInitExhaustedAllRetriesMobileText" formatted="false">Try restarting your device.</string>
+    <string name="win_WindowsCameraCameraInitExhaustedAllRetriesTitleText" formatted="false">Can\'t start your camera</string>
+    <string name="win_WindowsCameraCameraInitSensorIdNotFoundErrorDesktopText" formatted="false">Check to be sure it\'s connected and installed properly, that it isn\'t being blocked by antivirus software, and that your camera drivers are up-to-date.</string>
+    <string name="win_WindowsCameraCameraInitSensorIdNotFoundErrorMobileText" formatted="false">Try restarting your phone.</string>
+    <string name="win_WindowsCameraCameraInitSensorIdNotFoundErrorTitleText" formatted="false">We can’t find your camera</string>
+    <string name="win_WindowsCameraCameraInitUnauthorizedAccessText" formatted="false">To use this app, open Privacy settings, and change the settings to allow this app to use your camera and microphone.</string>
+    <string name="win_WindowsCameraCameraInitUnauthorizedAccessTitleText" formatted="false">We need your permission</string>
+    <string name="win_WindowsCameraCameraRollFolderRemovedDesktopText" formatted="false">You can’t take pictures without a Camera Roll. To fix this, open File Explorer, create a new folder in This PC &gt; Pictures, and rename it Camera Roll. Then, right-click the new folder (or press and hold), and select Include in library &gt; Camera Roll.</string>
+    <string name="win_WindowsCameraCameraRollFolderRemovedMobileText" formatted="false">You can’t take pictures without a Camera Roll. To fix this, go to Storage settings and change the save location for pictures to This Device.</string>
+    <string name="win_WindowsCameraCameraRollFolderRemovedTitleText" formatted="false">Your Camera Roll is missing!</string>
+    <string name="win_WindowsCameraCameraUnavailableText" formatted="false">Your organization has blocked use of the camera on this device.</string>
+    <string name="win_WindowsCameraCameraUnavailableTitleText" formatted="false">Camera unavailable</string>
+    <string name="win_WindowsCameraCommonCloseButtonText" formatted="false">Close</string>
+    <string name="win_WindowsCameraCommonLearnHowButtonText" formatted="false">Learn how</string>
+    <string name="win_WindowsCameraCommonPrivacySettingsButtonText" formatted="false">Privacy settings</string>
+    <string name="win_WindowsCameraCommonStorageSettingsButtonText" formatted="false">Storage settings</string>
+    <string name="win_WindowsCameraLensInitFailedDesktopText" formatted="false">Check to be sure it’s connected and installed properly.</string>
+    <string name="win_WindowsCameraLensInitFailedMobileText" formatted="false">Try restarting your phone.</string>
+    <string name="win_WindowsCameraLensInitFailedTitleText" formatted="false">Camera won\'t start</string>
+    <string name="win_WindowsCameraMenuLensesDescriptionText" formatted="false">Use other photography apps as extra lenses for your camera.</string>
+    <string name="win_WindowsCameraMenuTimeLapseDescriptionText" formatted="false">When the timer is on, keep taking photos until I press the camera button again.</string>
+    <string name="win_WindowsCameraMenuTimeLapseText" formatted="false">Time lapse</string>
+    <string name="win_WindowsCameraMenuTimerDelayXSecondsText" formatted="false">{0}-second timer</string>
+    <string name="win_WindowsCameraModePanoramaText" formatted="false">Panorama</string>
+    <string name="win_WindowsCameraNotSupportedOnXboxText" formatted="false">Sorry, Windows Camera is not currently supported on Xbox.</string>
+    <string name="win_WindowsCameraPanoramaContinueToRight" formatted="false">Continue to the right</string>
+    <string name="win_WindowsCameraPanoramaDone" formatted="false">Done</string>
+    <string name="win_WindowsCameraPanoramaInfoText" formatted="false">Tap the Panorama button, slowly rotate the device to the right, and tap the button again to finish.</string>
+    <string name="win_WindowsCameraPanoramaSaved" formatted="false">Panorama saved</string>
+    <string name="win_WindowsCameraPanoramaSaving" formatted="false">Saving panorama...</string>
+    <string name="win_WindowsCameraPanoramaSlowDowWindowsCameraPanoramaSlowDown" formatted="false">Slow down</string>
+    <string name="win_WindowsCameraPanoramaSlowlyRotateRight" formatted="false">Slowly rotate to the right</string>
+    <string name="win_WindowsCameraPanoramaTiltDown" formatted="false">Tilt down</string>
+    <string name="win_WindowsCameraPanoramaTiltUp" formatted="false">Tilt up</string>
+    <string name="win_WindowsCameraPhotoCaptureFailedText" formatted="false">Sorry, we weren\'t able to save the photo.</string>
+    <string name="win_WindowsCameraPowerlineAutoText" formatted="false">Auto</string>
+    <string name="win_WindowsCameraPreviewFailedToStartText" formatted="false">Try closing the app and reopening it.</string>
+    <string name="win_WindowsCameraProModeCollapseToolTip" formatted="false">Collapse</string>
+    <string name="win_WindowsCameraProModeExpandToolTip" formatted="false">Expand</string>
+    <string name="win_WindowsCameraRichHDRAutoText" formatted="false">Rich HDR auto</string>
+    <string name="win_WindowsCameraRichHDROffText" formatted="false">Rich HDR off</string>
+    <string name="win_WindowsCameraRichHDROnText" formatted="false">Rich HDR on</string>
+    <string name="win_WindowsCameraRichHDRTitle" formatted="false">Rich HDR</string>
+    <string name="win_WindowsCameraSendFeedbackButtonText" formatted="false">Send feedback</string>
+    <string name="win_WindowsCameraStoreRatingToastText" formatted="false">Please visit the Store to rate it and provide a review. You can also send us direct feedback at any time using the Windows Feedback app.</string>
+    <string name="win_WindowsCameraStoreRatingToastTitleText" formatted="false">Enjoying the camera app?</string>
+    <string name="win_WindowsCameraVideoCaptureExceededFileSizeLimitText" formatted="false"> This video was getting too large to save as a single file, so we stopped recording and saved the video. Start a new video to continue recording.</string>
+    <string name="win_WindowsCameraVideoCaptureExceededFileSizeLimitTitleText" formatted="false">Start a new video</string>
+    <string name="win_WindowsCameraVideoCaptureExceededTimeLimitText" formatted="false">Videos can be up to 3 hours long. This one just reached that limit and has been saved. Start a new video to continue recording.</string>
+    <string name="win_WindowsCameraVideoCaptureExceededTimeLimitTitleText" formatted="false">Start a new video</string>
+    <string name="win_WindowsCameraVideoCaptureFailedText" formatted="false">Sorry, we weren\'t able to save the video.</string>
+    <string name="win_WindowsCameraVideoCaptureFrameRateDroppedDeviceText" formatted="false">This Device</string>
+    <string name="win_WindowsCameraVideoCaptureFrameRateDroppedPCText" formatted="false">This PC</string>
+    <string name="win_WindowsCameraVideoCaptureFrameRateDroppedText" formatted="false">Because your camera roll is on a lower-capacity SD card, videos might have dropped frames or other problems. To fix this, go to Storage settings, and change the save location for new pictures to {0}.</string>
+    <string name="win_WindowsCameraVideoCaptureFrameRateDroppedTitleText" formatted="false">We can\'t keep up!</string>
+    <string name="win_WindowsCameraVideoCaptureInterruptedByPhoneCallCloseButtonText" formatted="false">Close</string>
+    <string name="win_WindowsCameraVideoCaptureInterruptedByPhoneCallText" formatted="false">You can\'t record video during a phone call, but we\'ve saved what you recorded so far.</string>
+    <string name="win_WindowsCameraVideoCaptureInterruptedByPhoneCallTitleText" formatted="false">We had to stop recording</string>
+    <string name="win_WindowsCameraVideoRecordingDuringCallErrorCloseButtonText" formatted="false">Close</string>
+    <string name="win_WindowsCameraVideoRecordingDuringCallErrorText" formatted="false">You can\'t record video during a phone call.</string>
+    <string name="win_WindowsCameraVideoRecordingDuringCallErrorTitleText" formatted="false">Can\'t record video</string>
+    <string name="win_WindowsCameraVideoRecordingPausedText" formatted="false">Paused</string>
+    <string name="win_WindowsCameraZoomInButton" formatted="false">Zoom in</string>
+    <string name="win_WindowsCameraZoomOutButton" formatted="false">Zoom out</string>
+    <string name="win_WindowsCameraZoomSlider" formatted="false">Zoom</string>
+</resources>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lumia_review_photo">Zdjęcie</string>
+    <string name="lumia_review_video">Film</string>
+    <string name="lumia_review_open_gallery">Otwórz w galerii</string>
+    <string name="lumia_review_open_failed">Nie udało się otworzyć tego pliku</string>
+    <string name="lumia_review_living_idle">Żywy obraz. Dotknij zdjęcia, aby odtworzyć ruch.</string>
+    <string name="lumia_review_living_still">Żywy obraz. Dotknij zdjęcia, aby odtworzyć zarejestrowany ruch.</string>
+    <string name="lumia_review_play">Odtwórz</string>
+    <string name="lumia_review_save_video">Zapisz film</string>
+    <string name="lumia_review_pick_frame">Wybierz klatkę</string>
+    <string name="lumia_review_save_version">Zapisz tę wersję</string>
+    <string name="lumia_review_choose_version">Zdjęcie HDR. Wybierz wersję: %1$s</string>
+    <string name="lumia_review_session_photo">Zdjęcie z tej sesji aparatu</string>
+    <string name="lumia_review_rich_natural">Naturalny</string>
+    <string name="lumia_review_rich_artistic">Artystyczny</string>
+    <string name="lumia_review_rich_original">Oryginał</string>
+    <string name="lumia_review_rich_version">Wersja: %1$s</string>
+    <string name="lumia_review_rich_select_first">Najpierw wybierz wersję</string>
+    <string name="lumia_review_rich_saved">Zapisano wersję „%1$s” w %2$s</string>
+    <string name="lumia_review_living_playing">Odtwarzanie ruchu sprzed zdjęcia</string>
+    <string name="lumia_review_video_saved">Film zapisany w %1$s</string>
+    <string name="lumia_review_video_save_failed">Nie udało się zapisać filmu</string>
+    <string name="lumia_review_seek_frame">Przesuń suwak, aby wybrać klatkę, a następnie dotknij ponownie „Wybierz klatkę”, aby ją zapisać.</string>
+    <string name="lumia_review_frame_saved">Klatka zapisana w %1$s</string>
+</resources>

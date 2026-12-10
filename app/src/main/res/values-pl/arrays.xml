@@ -133,6 +133,7 @@
         <item>Trójkąty (1)</item>
         <item>Trójkąty (2)</item>
         <item>Przekątne</item>
+        <item>Kwadrat</item>
     </string-array>
     <string-array name="preference_grid_values">
         <item>preference_grid_none</item>
@@ -147,6 +148,7 @@
         <item>preference_grid_golden_triangle_1</item>
         <item>preference_grid_golden_triangle_2</item>
         <item>preference_grid_diagonals</item>
+        <item>preference_grid_lumia_square</item>
     </string-array>
     <string-array name="preference_stamp_entries">
         <item>Bez stempla</item>

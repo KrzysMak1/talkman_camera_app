@@ -23,6 +23,7 @@ import net.sourceforge.opencamera.PreferenceKeys;
 import net.sourceforge.opencamera.preview.ApplicationInterface;
 import net.sourceforge.opencamera.R;
 import net.sourceforge.opencamera.cameracontroller.CameraController;
+import net.sourceforge.opencamera.lumiaui.Epx;
 import net.sourceforge.opencamera.preview.Preview;
 
 import android.app.KeyguardManager;
@@ -135,6 +136,8 @@ public class DrawPreview {
     private final static DecimalFormat decimalFormat = new DecimalFormat("#0.0");
     private final float scale_font; // SP scaling
     private final float scale_dp; // DP scaling
+    private static final float WINDOWS_FACE_STROKE = 2f; // wp_ss_20261124_0056 and wp_ss_20261124_0057
+    private static final int WINDOWS_FACE_COLOR = 0xB33E65FF; // wp_ss_20261124_0056 and wp_ss_20261124_0057
     private final float stroke_width; // stroke_width used for various UI elements
     private Calendar calendar;
     private DateFormat dateFormatTimeInstance;
@@ -927,7 +930,10 @@ public class DrawPreview {
             return;
         }
 
-        boolean canvas_rotated = false;
+        boolean windowsUi = main_activity.isWindowsCameraUi();
+        View previewFrame = (View) preview.getView().getParent();
+        float previewScale = windowsUi && previewFrame != null ? previewFrame.getScaleX() : 1f;
+        boolean canvas_transformed = false;
         int w2 = canvas.getWidth();
         int h2 = canvas.getHeight();
         if( has_auto_stabilise_crop ) {
@@ -960,10 +966,25 @@ public class DrawPreview {
             canvas.save();
             canvas.rotate((float)-level_angle, canvas.getWidth()/2.0f, canvas.getHeight()/2.0f);
             canvas.translate((canvas.getWidth()-w2)/2.0f, (canvas.getHeight()-h2)/2.0f);
-            canvas_rotated = true;
+            canvas_transformed = true;
+        }
+        else if( previewScale > 1f && previewFrame.getParent() instanceof View ) {
+            // Compose the framing grid in screen coordinates over the clipped Camera2 preview.
+            View viewport = (View) previewFrame.getParent();
+            w2 = viewport.getWidth();
+            h2 = viewport.getHeight();
+            float centerX = canvas.getWidth() / 2f;
+            float centerY = canvas.getHeight() / 2f;
+            canvas.save();
+            canvas.scale(1f / previewScale, 1f / previewScale, centerX, centerY);
+            canvas.translate(centerX - w2 / 2f, centerY - h2 / 2f);
+            canvas_transformed = true;
         }
 
-        p.setStrokeWidth(stroke_width);
+        // Windows FramingGrids: opaque white lines exactly 1 epx (4 px) wide, no shadow
+        // (wp_ss_20261124_0002-0009: 255/255/255, 4 px on all four grids, portrait and landscape)
+        float strokeScale = has_auto_stabilise_crop ? previewScale : 1f;
+        p.setStrokeWidth(windowsUi ? Epx.px(main_activity, 1f) / strokeScale : stroke_width);
 
         switch( preference_grid_pref ) {
             case "preference_grid_3x3":
@@ -992,6 +1013,22 @@ public class DrawPreview {
                 canvas.drawLine(w2 / 2.0f, h2 / 2.0f - crosshairs_radius, w2 / 2.0f, h2 / 2.0f + crosshairs_radius, p);
                 canvas.drawLine(w2 / 2.0f - crosshairs_radius, h2 / 2.0f, w2 / 2.0f + crosshairs_radius, h2 / 2.0f, p);
                 break;
+            case "preference_grid_lumia_square": {
+                // R20: Windows Lumia Camera "Kwadrat"/"Square" framing grid - lines bounding the centred square
+                // (side = shorter edge); drawn in code by Windows (FramingGridsControl has an empty Canvas)
+                p.setColor(Color.WHITE);
+                if( w2 >= h2 ) {
+                    float x0 = (w2 - h2) / 2.0f;
+                    canvas.drawLine(x0, 0.0f, x0, h2 - 1.0f, p);
+                    canvas.drawLine(x0 + h2, 0.0f, x0 + h2, h2 - 1.0f, p);
+                }
+                else {
+                    float y0 = (h2 - w2) / 2.0f;
+                    canvas.drawLine(0.0f, y0, w2 - 1.0f, y0, p);
+                    canvas.drawLine(0.0f, y0 + w2, w2 - 1.0f, y0 + w2, p);
+                }
+                break;
+            }
             case "preference_grid_crosshair":
                 p.setColor(Color.WHITE);
                 canvas.drawLine(w2 / 2.0f, 0.0f, w2 / 2.0f, h2 - 1.0f, p);
@@ -1132,7 +1169,7 @@ public class DrawPreview {
                 break;
         }
 
-        if( canvas_rotated ) {
+        if( canvas_transformed ) {
             canvas.restore();
         }
     }
@@ -1544,7 +1581,9 @@ public class DrawPreview {
                 }
             }
 
-            if( (
+            boolean windowsPanoramaActive = photoMode == MyApplicationInterface.PhotoMode.Panorama
+                    && main_activity.isWindowsCameraUi() && applicationInterface.getGyroSensor().isRecording();
+            if( !windowsPanoramaActive && (
                     photoMode == MyApplicationInterface.PhotoMode.DRO ||
                             photoMode == MyApplicationInterface.PhotoMode.HDR ||
                             photoMode == MyApplicationInterface.PhotoMode.Panorama ||
@@ -2036,7 +2075,7 @@ public class DrawPreview {
                 applicationInterface.drawTextWithBackground(canvas, p, string, color, Color.BLACK, canvas.getWidth() / 2 + pixels_offset_x, text_base_y, MyApplicationInterface.Alignment.ALIGNMENT_BOTTOM, ybounds_text, MyApplicationInterface.Shadow.SHADOW_OUTLINE);
             }
 
-            if( preview.isOnTimer() && !is_preview_paused ) {
+            if( preview.isOnTimer() && !is_preview_paused && !main_activity.isWindowsCameraUi() ) { // Windows UI: blue ring only (lumiaui FocusIndicatorView)
                 long remaining_time = (preview.getTimerEndTime() - time_ms + 999)/1000;
                 if( MyDebug.LOG )
                     Log.d(TAG, "remaining_time: " + remaining_time);
@@ -2070,11 +2109,12 @@ public class DrawPreview {
                     applicationInterface.drawTextWithBackground(canvas, p, getContext().getResources().getString(R.string.screen_lock_message_1), color, Color.BLACK, canvas.getWidth() / 2, text_base_y - pixels_offset_y);
                     pixels_offset_y += text_y;
                 }
-                if( !preview.isVideoRecordingPaused() || ((int)(time_ms / 500)) % 2 == 0 ) { // if video is paused, then flash the video time
+                boolean windows_camera_ui = main_activity.isWindowsCameraUi();
+                if( !windows_camera_ui && (!preview.isVideoRecordingPaused() || ((int)(time_ms / 500)) % 2 == 0) ) { // if video is paused, then flash the video time
                     applicationInterface.drawTextWithBackground(canvas, p, time_s, color, Color.BLACK, canvas.getWidth() / 2, text_base_y - pixels_offset_y);
                     pixels_offset_y += text_y;
                 }
-                if( show_video_max_amp_pref && !preview.isVideoRecordingPaused() ) {
+                if( !windows_camera_ui && show_video_max_amp_pref && !preview.isVideoRecordingPaused() ) {
                     // audio amplitude
                     if( !this.has_video_max_amp || time_ms > this.last_video_max_amp_time + 50 ) {
                         has_video_max_amp = true;
@@ -2343,7 +2383,7 @@ public class DrawPreview {
         if( device_ui_rotation == 180 ) {
             battery_x = canvas.getWidth() - battery_x - battery_width;
         }
-        if( show_battery_pref ) {
+        if( show_battery_pref && !main_activity.isWindowsCameraUi() ) { // Windows UI: no battery bar on the viewfinder
             if( !this.has_battery_frac || time_ms > this.last_battery_time + 60000 ) {
                 // only check periodically - unclear if checking is costly in any way
                 // note that it's fine to call registerReceiver repeatedly - we pass a null receiver, so this is fine as a "one shot" use
@@ -2376,7 +2416,9 @@ public class DrawPreview {
             top_x += (int) (10 * scale_dp + 0.5f); // convert dps to pixels
         }
 
-        onDrawInfoLines(canvas, top_x, top_y, text_base_y, device_ui_rotation, time_ms);
+        // Windows UI: the Windows viewfinder has no Open Camera info lines (time, free space, ISO/shutter, icons)
+        if( !main_activity.isWindowsCameraUi() )
+            onDrawInfoLines(canvas, top_x, top_y, text_base_y, device_ui_rotation, time_ms);
 
         canvas.restore();
     }
@@ -2774,7 +2816,7 @@ public class DrawPreview {
             }
         }
 
-        if( preview.isFocusWaiting() || preview.isFocusRecentSuccess() || preview.isFocusRecentFailure() ) {
+        if( !main_activity.isWindowsCameraUi() && (preview.isFocusWaiting() || preview.isFocusRecentSuccess() || preview.isFocusRecentFailure()) ) { // Windows UI draws its own FocusIndicator
             long time_since_focus_started = preview.timeSinceStartedAutoFocus();
             float min_radius = (40 * scale_dp + 0.5f); // convert dps to pixels
             float max_radius = (45 * scale_dp + 0.5f); // convert dps to pixels
@@ -3082,9 +3124,10 @@ public class DrawPreview {
 
         CameraController.Face [] faces_detected = preview.getFacesDetected();
         if( faces_detected != null ) {
-            p.setColor(Color.rgb(255, 235, 59)); // Yellow 500
+            boolean windows_ui = main_activity.isWindowsCameraUi();
+            p.setColor(windows_ui ? WINDOWS_FACE_COLOR : Color.rgb(255, 235, 59));
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(stroke_width);
+            p.setStrokeWidth(windows_ui ? Epx.px(main_activity, WINDOWS_FACE_STROKE) : stroke_width);
             for(CameraController.Face face : faces_detected) {
                 // Android doc recommends filtering out faces with score less than 50 (same for both Camera and Camera2 APIs)
                 if( face.score >= 50 ) {
@@ -3094,7 +3137,7 @@ public class DrawPreview {
             p.setStyle(Paint.Style.FILL); // reset
         }
 
-        if( enable_gyro_target_spot && camera_controller != null ) {
+        if( enable_gyro_target_spot && camera_controller != null && !main_activity.isWindowsCameraUi() ) {
             GyroSensor gyroSensor = main_activity.getApplicationInterface().getGyroSensor();
             if( gyroSensor.isRecording() ) {
                 MainActivity.SystemOrientation system_orientation = main_activity.getSystemOrientation();

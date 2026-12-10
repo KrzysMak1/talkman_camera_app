@@ -1,0 +1,160 @@
+package net.sourceforge.opencamera.lumiaui;
+
+import android.animation.ObjectAnimator;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.view.View;
+import android.widget.Button;
+
+final class DashboardButtonView extends View {
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Rect glyphBounds = new Rect();
+    private final Rect bitmapSource = new Rect();
+    private final RectF bitmapDestination = new RectF();
+    private final float glyphSize;
+    private final float faceSize;
+    private final float ringStroke;
+    private final float thumbnailBorder;
+    private final float chevronOffset;
+    private WinGlyphs glyph;
+    private Bitmap thumbnail;
+    private ObjectAnimator iconRotation;
+    private boolean dockVisible = true;
+
+    /** Disc behind the glyph (Windows viewfinder buttons: semi-transparent dark circle over the preview). */
+    private final boolean disc;
+
+    DashboardButtonView(Context context, WinGlyphs glyph, int label, float glyphSize) {
+        this(context, glyph, label, glyphSize, 36, false);
+    }
+
+    DashboardButtonView(Context context, WinGlyphs glyph, int label, float glyphSize, float faceEpx, boolean disc) {
+        super(context);
+        this.glyph = glyph;
+        this.disc = disc;
+        this.glyphSize = Epx.px(context, glyphSize);
+        this.faceSize = Epx.px(context, faceEpx);
+        this.ringStroke = Epx.px(context, 1);
+        this.thumbnailBorder = Epx.px(context, ViewfinderGeometry.THUMBNAIL_BORDER);
+        this.chevronOffset = Epx.px(context, 0.5f);
+        setContentDescription(context.getString(label));
+        setFocusable(true);
+    }
+
+    void setGlyph(WinGlyphs glyph) {
+        if (this.glyph != glyph) {
+            this.glyph = glyph;
+            invalidate();
+        }
+    }
+
+    void setDockVisible(boolean visible) {
+        if (dockVisible == visible) {
+            return;
+        }
+        dockVisible = visible;
+        animate().cancel();
+        if (visible) {
+            setVisibility(VISIBLE);
+        }
+        animate().alpha(visible ? 1f : 0f).setDuration(300)
+                .setInterpolator(t -> visible ? 1f - exponentialIn(1f - t) : exponentialIn(t))
+                .withEndAction(() -> {
+                    if (!visible) {
+                        setVisibility(GONE);
+                    }
+                }).start();
+    }
+
+    void animateIconRotation(int startRotation) {
+        if (iconRotation != null) {
+            iconRotation.cancel();
+        }
+        iconRotation = ObjectAnimator.ofFloat(this, ROTATION, startRotation, 0f);
+        iconRotation.setDuration(500);
+        iconRotation.setInterpolator(t -> t < 0.5f ? exponentialIn(t * 2f) / 2f
+                : 1f - exponentialIn((1f - t) * 2f) / 2f);
+        iconRotation.start();
+    }
+
+    private static float exponentialIn(float t) {
+        return (float) (Math.expm1(2 * t) / Math.expm1(2));
+    }
+
+    void setThumbnail(Bitmap bitmap) {
+        thumbnail = bitmap;
+        if (bitmap != null) {
+            int side = Math.min(bitmap.getWidth(), bitmap.getHeight());
+            int x = (bitmap.getWidth() - side) / 2;
+            int y = (bitmap.getHeight() - side) / 2;
+            bitmapSource.set(x, y, x + side, y + side);
+        }
+        invalidate();
+    }
+
+    @Override
+    public CharSequence getAccessibilityClassName() {
+        return Button.class.getName();
+    }
+
+    @Override
+    protected void drawableStateChanged() {
+        super.drawableStateChanged();
+        invalidate();
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        float x = getWidth() / 2f;
+        float y = getHeight() / 2f;
+        if (thumbnail != null) {
+            float half = faceSize / 2f;
+            bitmapDestination.set(x - half, y - half, x + half, y + half);
+            paint.setColor(WinPalette.THUMBNAIL_BORDER);
+            paint.setAlpha(isEnabled() ? 255 : WinPalette.DISABLED_GLYPH >>> 24);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(thumbnailBorder);
+            bitmapDestination.inset(thumbnailBorder / 2f, thumbnailBorder / 2f);
+            canvas.drawRect(bitmapDestination, paint);
+            paint.setStyle(Paint.Style.FILL);
+            bitmapDestination.inset(thumbnailBorder / 2f, thumbnailBorder / 2f);
+            canvas.drawBitmap(thumbnail, bitmapSource, bitmapDestination, paint);
+            return;
+        }
+
+        boolean highlighted = isEnabled() && (isSelected() || isPressed());
+        if (highlighted) {
+            paint.setColor(WinPalette.SELECTED_FACE);
+            canvas.drawCircle(x, y, faceSize / 2f, paint);
+        } else if (disc) {
+            paint.setColor(WinPalette.DOCK);
+            canvas.drawCircle(x, y, faceSize / 2f, paint);
+        }
+        if (glyph == WinGlyphs.PAUSE && !highlighted) {
+            paint.setColor(WinPalette.GLYPH);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(ringStroke);
+            canvas.drawCircle(x, y, (faceSize - ringStroke) / 2f, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+        paint.setColor(!isEnabled() ? WinPalette.DISABLED_GLYPH
+                : highlighted ? WinPalette.SELECTED_GLYPH : WinPalette.GLYPH);
+        paint.setTypeface(glyph.font.get(getContext()));
+        paint.setTextSize(glyphSize);
+        paint.getTextBounds(glyph.text, 0, glyph.text.length(), glyphBounds);
+        // Full-res 24.11/0002, 0010 and 0043: the ink centre is 2 px towards the tip.
+        float glyphY = y;
+        if (glyph == WinGlyphs.CHEVRON_DOWN) {
+            glyphY += chevronOffset;
+        } else if (glyph == WinGlyphs.CHEVRON_UP) {
+            glyphY -= chevronOffset;
+        }
+        canvas.drawText(glyph.text, x - glyphBounds.exactCenterX(),
+                glyphY - glyphBounds.exactCenterY(), paint);
+    }
+}

@@ -2645,10 +2645,10 @@ public class MainUI {
             }
             case KeyEvent.KEYCODE_CAMERA:
             {
-                if( event.getRepeatCount() == 0 ) {
+                // review 23.11 #10: A repeat must never re-arm a press canceled on focus loss.
+                if( event.getRepeatCount() == 0 && !main_activity.lumiaCameraKey(true) )
                     main_activity.takePicture(false);
-                    return true;
-                }
+                return true;
             }
             case KeyEvent.KEYCODE_FOCUS:
             {
@@ -2740,6 +2740,8 @@ public class MainUI {
     public void onKeyUp(int keyCode, KeyEvent event) {
         if( MyDebug.LOG )
             Log.d(TAG, "onKeyUp: " + keyCode);
+        if( keyCode == KeyEvent.KEYCODE_CAMERA )
+            main_activity.lumiaCameraKey(false);
         if( keyCode == KeyEvent.KEYCODE_VOLUME_UP )
             keydown_volume_up = false;
         else if( keyCode == KeyEvent.KEYCODE_VOLUME_DOWN )

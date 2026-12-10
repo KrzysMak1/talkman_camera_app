@@ -1,0 +1,131 @@
+package net.sourceforge.opencamera.lumiaui;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.view.View;
+import android.view.animation.LinearInterpolator;
+import android.widget.Button;
+
+import static net.sourceforge.opencamera.lumiaui.CaptureButtonState.Interaction;
+import static net.sourceforge.opencamera.lumiaui.CaptureButtonState.Mode;
+
+/** Draws the CaptureButton.xaml shutter state. */
+public final class CaptureButtonView extends View {
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Rect glyphBounds = new Rect();
+    private Mode mode = Mode.PHOTO;
+    private CaptureButtonState state = CaptureButtonState.of(mode, Interaction.NORMAL);
+    private ValueAnimator orientationAnimator;
+    private float iconRotation;
+    private boolean countdown;
+
+    public CaptureButtonView(Context context) {
+        super(context);
+        paint.setTypeface(CaptureButtonState.GLYPH_FONT.get(context));
+        setFocusable(true);
+    }
+
+    public void setMode(Mode mode) {
+        if (this.mode != mode) {
+            this.mode = mode;
+            updateState();
+        }
+    }
+
+    void setCountdown(boolean countdown) {
+        if (this.countdown != countdown) {
+            this.countdown = countdown;
+            updateState();
+        }
+    }
+
+    void animateIconRotation(int startRotation) {
+        if (orientationAnimator != null) {
+            orientationAnimator.cancel();
+        }
+        orientationAnimator = ValueAnimator.ofFloat(startRotation, 0f);
+        orientationAnimator.setDuration(CaptureButtonState.ORIENTATION_MS);
+        orientationAnimator.setInterpolator(new LinearInterpolator());
+        orientationAnimator.addUpdateListener(animation -> {
+            iconRotation = (float) animation.getAnimatedValue();
+            invalidate();
+        });
+        orientationAnimator.start();
+    }
+
+    @Override
+    protected void drawableStateChanged() {
+        super.drawableStateChanged();
+        if (paint != null) {
+            updateState();
+        }
+    }
+
+    private void updateState() {
+        Interaction interaction = !isEnabled() ? Interaction.DISABLED
+                : countdown ? Interaction.COUNTDOWN : isPressed() ? Interaction.PRESSED : Interaction.NORMAL;
+        state = CaptureButtonState.of(mode, interaction);
+        invalidate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (orientationAnimator != null) {
+            orientationAnimator.cancel();
+        }
+        iconRotation = 0f;
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public CharSequence getAccessibilityClassName() {
+        return Button.class.getName();
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        float size = Math.min(getWidth(), getHeight());
+        if (size <= 0f) {
+            return;
+        }
+        canvas.save();
+        canvas.translate(getWidth() / 2f, getHeight() / 2f);
+        float unit = size / CaptureButtonState.DIAMETER;
+        canvas.scale(unit, unit);
+        float half = CaptureButtonState.DIAMETER / 2f;
+        float halfStroke = CaptureButtonState.RING_STROKE / 2f;
+        float ring = half - halfStroke;
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(state.semiBackground);
+        canvas.drawOval(-half, -half, half, half, paint);
+
+        paint.setColor(state.stroke);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(CaptureButtonState.RING_STROKE);
+        canvas.drawCircle(0f, 0f, ring, paint);
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(state.fill);
+        float face = CaptureButtonState.CONTENT_SIZE / 2f;
+        canvas.drawRoundRect(-face, -face, face, face, CaptureButtonState.CONTENT_RADIUS,
+                CaptureButtonState.CONTENT_RADIUS, paint);
+
+        paint.setColor(state.icon);
+        canvas.rotate(iconRotation);
+        if (state.stopMark) {
+            float mark = state.glyphSize / 2f;
+            canvas.drawRoundRect(-mark, -mark, mark, mark, CaptureButtonState.STOP_RADIUS,
+                    CaptureButtonState.STOP_RADIUS, paint);
+        } else {
+            paint.setTextSize(state.glyphSize);
+            paint.getTextBounds(state.glyph, 0, state.glyph.length(), glyphBounds);
+            canvas.drawText(state.glyph, -glyphBounds.exactCenterX(), -glyphBounds.exactCenterY(), paint);
+        }
+        canvas.restore();
+    }
+}

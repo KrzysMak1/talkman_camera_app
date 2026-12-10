@@ -95,6 +95,7 @@ public class MyPreferenceFragment extends PreferenceFragment implements OnShared
             Log.d(TAG, "onCreate");
         super.onCreate(savedInstanceState);
         addPreferencesFromResource(R.xml.preferences);
+        LumiaControls.addSettingsEntry(this);
 
         final Bundle bundle = getArguments();
         this.edge_to_edge_mode = bundle.getBoolean("edge_to_edge_mode");

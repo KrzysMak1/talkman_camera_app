@@ -176,4 +176,13 @@
         android:defaultValue="false"
         />
 
+    <ListPreference
+        android:key="lumia_ui"
+        android:title="@string/lumia_ui_preference"
+        android:summary="%s"
+        android:entries="@array/lumia_ui_entries"
+        android:entryValues="@array/lumia_ui_values"
+        android:defaultValue="windows"
+        />
+
 </PreferenceScreen>

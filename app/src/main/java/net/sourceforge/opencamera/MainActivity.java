@@ -3,6 +3,7 @@ package net.sourceforge.opencamera;
 import net.sourceforge.opencamera.cameracontroller.CameraController;
 import net.sourceforge.opencamera.cameracontroller.CameraControllerManager;
 import net.sourceforge.opencamera.cameracontroller.CameraControllerManager2;
+import net.sourceforge.opencamera.lumiaui.CameraPageOverlay;
 import net.sourceforge.opencamera.preview.Preview;
 import net.sourceforge.opencamera.preview.VideoProfile;
 import net.sourceforge.opencamera.remotecontrol.BluetoothRemoteControl;
@@ -121,6 +122,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
     private PermissionHandler permissionHandler;
     private SettingsManager settingsManager;
     private MainUI mainUI;
+    private CameraPageOverlay cameraPageOverlay;
     private ManualSeekbars manualSeekbars;
     private MyApplicationInterface applicationInterface;
     private TextFormatter textFormatter;
@@ -256,6 +258,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         super.onCreate(savedInstanceState);
 
         setContentView(R.layout.activity_main);
+        cameraPageOverlay = CameraPageOverlay.attach(this);
         PreferenceManager.setDefaultValues(this, R.xml.preferences, false); // initialise any unset preferences to their default values
         if( MyDebug.LOG )
             Log.d(TAG, "onCreate: time after setting default preference values: " + (System.currentTimeMillis() - debug_time));
@@ -479,36 +482,8 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             }
         };
 
-        // set up take photo long click
-        takePhotoButton.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                if( !allowLongPress() ) {
-                    // return false, so a regular click will still be triggered when the user releases the touch
-                    return false;
-                }
-                return longClickedTakePhoto();
-            }
-        });
-        // set up on touch listener so we can detect if we've released from a long click
-        takePhotoButton.setOnTouchListener(new View.OnTouchListener() {
-            // the suppressed warning ClickableViewAccessibility suggests calling view.performClick for ACTION_UP, but this
-            // results in an additional call to clickedTakePhoto() - that is, if there is no long press, we get two calls to
-            // clickedTakePhoto instead one one; and if there is a long press, we get one call to clickedTakePhoto where
-            // there should be none.
-            @SuppressLint("ClickableViewAccessibility")
-            @Override
-            public boolean onTouch(View view, MotionEvent motionEvent) {
-                if( motionEvent.getAction() == MotionEvent.ACTION_UP ) {
-                    if( MyDebug.LOG )
-                        Log.d(TAG, "takePhotoButton ACTION_UP");
-                    takePhotoButtonLongClickCancelled();
-                    if( MyDebug.LOG )
-                        Log.d(TAG, "takePhotoButton ACTION_UP done");
-                }
-                return false;
-            }
-        });
+        bindShutterLongPress(takePhotoButton);
+        bindShutterLongPress(cameraPageOverlay.getCaptureButton());
 
         // set up gallery button long click
         View galleryButton = findViewById(R.id.gallery);
@@ -729,6 +704,19 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             }
         }
         return false;
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void bindShutterLongPress(View takePhotoButton) {
+        takePhotoButton.setOnLongClickListener(v -> allowLongPress() && longClickedTakePhoto());
+        // Let the View dispatch clicks. This listener only ends a held burst.
+        takePhotoButton.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_UP
+                    || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                takePhotoButtonLongClickCancelled();
+            }
+            return false;
+        });
     }
 
     /** Whether user preference is set to allow long press actions.
@@ -1305,7 +1293,13 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             debug_time = System.currentTimeMillis();
         }
         super.onResume();
+        if(preview!=null && preview.usingCamera2API()!=applicationInterface.useCamera2()) {
+            restartOpenCamera();return;
+        }
+        LumiaControls.installShortcut(this);
         this.app_is_paused = false; // must be set before initLocation() at least
+        cameraPageOverlay.syncPreference();
+        cameraPageOverlay.onActivityResumed(); // Subzero: Windows ColdBatteryMonitor
 
         // this is intentionally true, not false, as the uncovering happens in DrawPreview when we receive frames from the camera after it's opened
         // (this should already have been set from the call in onPause(), but we set it here again just in case)
@@ -1343,6 +1337,11 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         soundPoolManager.initSound();
         soundPoolManager.loadSound(R.raw.mybeep);
         soundPoolManager.loadSound(R.raw.mybeep_hi);
+        // Windows Camera sounds (\Windows\Media of the phone's Windows image)
+        for (int id : new int[]{R.raw.win_shutter, R.raw.win_shutterstart, R.raw.win_shutterstop,
+                R.raw.win_videostart, R.raw.win_videostop, R.raw.win_aflock}) {
+            soundPoolManager.loadSound(id);
+        }
 
         resetCachedSystemOrientation(); // just in case?
         mainUI.layoutUI();
@@ -1478,6 +1477,9 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         if( MyDebug.LOG )
             Log.d(TAG, "onWindowFocusChanged: " + hasFocus);
         super.onWindowFocusChanged(hasFocus);
+        // review 23.11 #10: A focus change can swallow the camera key-up.
+        if( !hasFocus )
+            cancelLumiaCameraKey();
         if( !this.camera_in_background && hasFocus ) {
             // low profile mode is cleared when app goes into background
             // and for Kit Kat immersive mode, we want to set up the timer
@@ -1488,6 +1490,9 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
 
     @Override
     protected void onPause() {
+        LumiaVideoLimits.stopGuard();
+        // Windows 3A multiframe mode back to OFF for other camera clients
+        LumiaWindowsArc.requestMultiframeMode("0", 1);
         long debug_time = 0;
         if( MyDebug.LOG ) {
             Log.d(TAG, "onPause");
@@ -1495,6 +1500,10 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         }
         super.onPause(); // docs say to call this before freeing other things
         this.app_is_paused = true;
+        cancelLumiaCameraKey(); // review 23.11 #10
+        cameraPageOverlay.onActivityPaused(); // review 23.11 #9
+        settings_setup_handler.removeCallbacks(settings_setup); // review 23.11 #6
+        settings_setup_camera = null;
 
         mainUI.destroyPopup(); // important as user could change/reset settings from Android settings when pausing
         if( this.switch_multi_camera_dialog != null ) {
@@ -1648,6 +1657,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
                     else if( start_rotation > 180 )
                         start_rotation -= 360;
                     mainUI.layoutUIWithRotation(start_rotation);
+                    cameraPageOverlay.animateRotation(start_rotation);
                 }
                 else {
                     mainUI.layoutUI();
@@ -1848,8 +1858,9 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         if( MyDebug.LOG )
             Log.d(TAG, "pauseVideo");
         if( preview.isVideoRecording() ) { // just in case
-            preview.pauseVideo();
+            preview.pauseVideo(!isWindowsCameraUi());
             mainUI.setPauseVideoContentDescription();
+            refreshCameraPageOverlay();
         }
     }
 
@@ -2373,6 +2384,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         this.getApplicationInterface().getDrawPreview().setDimPreview(true);
         this.preview.switchVideo(false, true);
         switchVideoButton.setEnabled(true);
+        refreshCameraPageOverlay();
 
         mainUI.setTakePhotoIcon();
         mainUI.setPopupIcon(); // needed as turning to video mode or back can turn flash mode off or back on
@@ -2931,6 +2943,30 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         return true;
     }
 
+    // review 23.11 #6: Keep one delayed setup for the current controller.
+    private final Handler settings_setup_handler = new Handler(Looper.getMainLooper());
+    private CameraController settings_setup_camera;
+    private final Runnable settings_setup = this::runSettingsSetup;
+
+    public boolean isCameraReconfiguring() {
+        return settings_setup_camera != null && settings_setup_camera == preview.getCameraController();
+    }
+
+    private void runSettingsSetup() {
+        if( app_is_paused || camera_in_background || !isCameraReconfiguring() ) {
+            settings_setup_camera = null;
+            return;
+        }
+        if( preview.isPreviewStarting() || preview.isTakingPhotoOrOnTimer() || preview.isVideoRecording() ) {
+            settings_setup_handler.postDelayed(settings_setup, DrawPreview.dim_effect_time_c + 16);
+            return;
+        }
+        settings_setup_camera = null;
+        if( preview.isPreviewStarted() )
+            preview.pausePreview(true);
+        preview.setupCamera(false, true, null);
+    }
+
     public void updateForSettings(boolean update_camera) {
         updateForSettings(update_camera, null);
     }
@@ -3089,6 +3125,8 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         else if( need_reopen || preview.getCameraController() == null ) { // if camera couldn't be opened before, might as well try again
             if( allow_dim )
                 applicationInterface.getDrawPreview().setDimPreview(true);
+            settings_setup_handler.removeCallbacks(settings_setup);
+            settings_setup_camera = null;
             preview.reopenCamera();
             if( MyDebug.LOG ) {
                 Log.d(TAG, "updateForSettings: time after reopen: " + (System.currentTimeMillis() - debug_time));
@@ -3101,22 +3139,18 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             }
             if( allow_dim )
                 applicationInterface.getDrawPreview().setDimPreview(true);
-            preview.pausePreview(true);
-            if( MyDebug.LOG ) {
-                Log.d(TAG, "updateForSettings: time after pause: " + (System.currentTimeMillis() - debug_time));
+            CameraController camera = preview.getCameraController();
+            if( settings_setup_camera != camera ) {
+                preview.pausePreview(true);
+                if( MyDebug.LOG ) {
+                    Log.d(TAG, "updateForSettings: time after pause: " + (System.currentTimeMillis() - debug_time));
+                }
             }
 
-            Handler handler = new Handler();
-            // We run setupCamera on the UI thread, but we do it on a post-delayed so that the dimming effect (for Camera2 API) has a chance to run.
-            // Even if allow_dim==false, still run as a postDelayed (a) for consistency, (b) to allow UI to run for a bit (to avoid risk of slow frames).
-            handler.postDelayed(new Runnable() {
-                public void run() {
-                    // if we ever support calling this with wait_until_started==true, beware of trying to change resolution repeatedly when the popup menu
-                    // is open - as currently we'll have problems if trying to calling updateForSettings when preview is already starting on background
-                    // thread (see above)
-                    preview.setupCamera(false, true, null);
-                }
-            }, DrawPreview.dim_effect_time_c+16); // +16 to allow time for a frame update to run
+            // Leave enough time for the preview dim animation and a frame update.
+            settings_setup_camera = camera;
+            settings_setup_handler.removeCallbacks(settings_setup);
+            settings_setup_handler.postDelayed(settings_setup, DrawPreview.dim_effect_time_c + 16);
         }
         // don't set block_startup_toast to false yet, as camera might be closing/opening on background thread
         if( toast_message != null && !toast_message.isEmpty() )
@@ -3807,6 +3841,23 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
 
     }
 
+    // review 23.11 #11: Reuse the camera orientation when the Windows UI preference changes.
+    public void applyCameraOrientation() {
+        if( lock_to_landscape ) {
+            // force to landscape mode
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            //setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE); // testing for devices with unusual sensor orientation (e.g., Nexus 5X)
+        }
+        else if( "windows".equals(PreferenceManager.getDefaultSharedPreferences(this).getString("lumia_ui", "windows")) ) {
+            // Windows Lumia Camera keeps the portrait layout and turns only the icons (blok10.mp4)
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        }
+        else {
+            // allow orientation to change for camera, even if user has locked orientation
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR);
+        }
+    }
+
     /** Sets the window flags for normal operation (when camera preview is visible).
      */
     public void setWindowFlagsForCamera() {
@@ -3820,15 +3871,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             setRecentsScreenshotEnabled(false);
         }
 
-        if( lock_to_landscape ) {
-            // force to landscape mode
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-            //setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE); // testing for devices with unusual sensor orientation (e.g., Nexus 5X)
-        }
-        else {
-            // allow orientation to change for camera, even if user has locked orientation
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR);
-        }
+        applyCameraOrientation();
         if( preview != null ) {
             // also need to call preview.setCameraDisplayOrientation, as this handles if the user switched from portrait to reverse landscape whilst in settings/etc
             // as switching from reverse landscape back to landscape isn't detected in onConfigurationChanged
@@ -3859,7 +3902,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
                 Log.d(TAG, "don't keep screen on");
             this.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
-        if( sharedPreferences.getBoolean(PreferenceKeys.ShowWhenLockedPreferenceKey, false) ) {
+        if( sharedPreferences.getBoolean(PreferenceKeys.ShowWhenLockedPreferenceKey, false) || isSecureCameraLaunch() ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "do show when locked");
             // keep Open Camera on top of screen-lock (will still need to unlock when going to gallery or settings)
@@ -3881,6 +3924,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
 
         initImmersiveMode();
         camera_in_background = false;
+        cameraPageOverlay.syncPreference();
 
         magneticSensor.clearDialog(); // if the magnetic accuracy was opened, it must have been closed now
         if( !app_is_paused ) {
@@ -3942,6 +3986,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
 
         setImmersiveMode(false);
         camera_in_background = true;
+        refreshCameraPageOverlay();
 
         // we disable location listening when showing settings or a dialog etc - saves battery life, also better for privacy
         applicationInterface.getLocationSupplier().freeLocationListeners();
@@ -3952,7 +3997,27 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         push_switched_camera = false; // just in case
     }
 
+    /** Lumia: launched by the hardware camera key / lock-screen shortcut
+     *  (STILL_IMAGE_CAMERA_SECURE or IMAGE_CAPTURE_SECURE). Like Windows, the
+     *  camera then runs over the lock screen and turns the display on; gallery
+     *  and settings remain protected by the lock. */
+    private boolean isSecureCameraLaunch() {
+        android.content.Intent intent = getIntent();
+        String action = intent != null ? intent.getAction() : null;
+        boolean secure = MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE.equals(action) ||
+                MediaStore.ACTION_IMAGE_CAPTURE_SECURE.equals(action);
+        // Windows: over the lock screen only the photos of this camera session can be viewed
+        if( secure && LumiaLivingViewerActivity.secureSessionStartMs == 0 )
+            LumiaLivingViewerActivity.secureSessionStartMs = System.currentTimeMillis();
+        else if( !secure )
+            LumiaLivingViewerActivity.secureSessionStartMs = 0;
+        return secure;
+    }
+
     private void showWhenLocked(boolean show) {
+        if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 ) {
+            setTurnScreenOn(show && isSecureCameraLaunch());
+        }
         if( MyDebug.LOG )
             Log.d(TAG, "showWhenLocked: " + show);
         // although FLAG_SHOW_WHEN_LOCKED is deprecated, setShowWhenLocked(false) does not work
@@ -4090,6 +4155,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         // workaround for setImageResource also resetting padding, Android bug
         galleryButton.setPadding(left, top, right, bottom);
         gallery_bitmap = null;
+        cameraPageOverlay.setGalleryThumbnail(null);
     }
 
     /** Shows a thumbnail for the gallery icon.
@@ -4109,6 +4175,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         ImageButton galleryButton = this.findViewById(R.id.gallery);
         galleryButton.setImageBitmap(thumbnail);
         gallery_bitmap = thumbnail;
+        cameraPageOverlay.setGalleryThumbnail(thumbnail);
     }
 
     /** Updates the gallery icon by searching for the most recent photo.
@@ -4391,6 +4458,10 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         if( MyDebug.LOG )
             Log.d(TAG, "clickedGallery");
         applicationInterface.getStorageUtils().openGallery();
+    }
+
+    public void clickedLumiaReview(View view) {
+        applicationInterface.getStorageUtils().openGallery(true);
     }
 
     /** Opens the Storage Access Framework dialog to select a folder for save location.
@@ -4896,7 +4967,16 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         applicationInterface.clearLastImages();
 
         this.last_continuous_fast_burst = continuous_fast_burst;
+        if (continuous_fast_burst) {
+            playWindowsSound(R.raw.win_shutterstart); // Windows burst start (assumed from the file name; check SND_burst)
+        }
+        if( !photo_snapshot && preview.isVideo() && !preview.isVideoRecording() && LumiaVideoLimits.inCall(this) ) {
+            // R27: Windows "Can't record video" during a phone call
+            LumiaVideoLimits.showCallBlocksStart(this);
+            return;
+        }
         this.preview.takePicturePressed(photo_snapshot, continuous_fast_burst);
+        refreshCameraPageOverlay();
     }
 
     /** Lock the screen - this is Open Camera's own lock to guard against accidental presses,
@@ -5315,6 +5395,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
 
         mainUI.setTakePhotoIcon();
         mainUI.setSwitchCameraContentDescription();
+        refreshCameraPageOverlay();
         if( MyDebug.LOG )
             Log.d(TAG, "cameraSetup: time after setting take photo icon: " + (System.currentTimeMillis() - debug_time));
 
@@ -5668,6 +5749,39 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
 
     public SettingsManager getSettingsManager() {
         return settingsManager;
+    }
+
+    /** Windows sounds replace the system camera sounds in the Windows interface (same on/off preference). */
+    public boolean windowsSoundsOn() {
+        return isWindowsCameraUi() && PreferenceManager.getDefaultSharedPreferences(this).getBoolean(PreferenceKeys.ShutterSoundPreferenceKey, true)
+                && applicationInterface.getPhotoMode() != MyApplicationInterface.PhotoMode.Panorama;
+    }
+
+    public void playWindowsSound(int resource) {
+        // review 23.11 #4: Capture callbacks can arrive off the main thread, including during pause.
+        runOnUiThread(() -> {
+            if (!app_is_paused && windowsSoundsOn()) {
+                soundPoolManager.playSound(resource);
+            }
+        });
+    }
+
+    /** Windows ErrorOverlay (stage 6) when the Windows interface is on; false = caller shows its toast. */
+    public boolean showWindowsError(int title, int text) {
+        return cameraPageOverlay != null && cameraPageOverlay.showError(title, text);
+    }
+
+    public boolean isWindowsCameraUi() {
+        return cameraPageOverlay != null && cameraPageOverlay.isWindowsUi();
+    }
+
+    void refreshCameraPageOverlayForVideoOperation(boolean inOperation) {
+        cameraPageOverlay.post(() -> cameraPageOverlay.setVideoOperation(inOperation));
+    }
+
+    void refreshCameraPageOverlay() {
+        // Camera callbacks can run before Preview has finished updating its state.
+        cameraPageOverlay.post(cameraPageOverlay::refresh);
     }
 
     public MainUI getMainUI() {
@@ -6173,7 +6287,102 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         // see http://stackoverflow.com/questions/2470870/force-application-to-restart-on-first-activity
         Intent intent = this.getBaseContext().getPackageManager().getLaunchIntentForPackage( this.getBaseContext().getPackageName() );
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if("talkman".equals(android.os.Build.DEVICE))
+            intent.putExtra("android.intent.extras.CAMERA_FACING",getActualCameraId());
         this.startActivity(intent);
+    }
+
+    // ---- R20: Windows "press and hold camera button" (Video / Burst / Off) ----
+    private LumiaCameraKey lumia_camera_key;
+    private boolean lumia_hold_switched_to_video;
+    private boolean lumia_hold_burst;
+    private final Handler lumia_key_handler = new Handler(android.os.Looper.getMainLooper());
+
+    /** Handles the hardware camera key for the Windows hold option; false = use Open Camera's handling. */
+    public boolean lumiaCameraKey(boolean keyDown) {
+        if( lumia_camera_key == null ) {
+            lumia_camera_key = new LumiaCameraKey(new LumiaCameraKey.Actions() {
+                @Override public void photo() { takePicture(false); }
+                @Override public void startVideo() {
+                    if (cameraPageOverlay != null) {
+                        // Windows ShowMomentCaptureFtu: first recording started by holding the camera key
+                        cameraPageOverlay.showHint(net.sourceforge.opencamera.lumiaui.FtuOverlayView.Page.MOMENT_CAPTURE);
+                    }
+                    if( preview.isVideo() ) {
+                        takePicturePressed(false, false);
+                        return;
+                    }
+                    lumia_hold_switched_to_video = true;
+                    int press = lumia_camera_key.getGeneration();
+                    clickedSwitchVideo(null);
+                    waitThen(press, () -> preview.isVideo() && preview.isPreviewStarted() && preview.getCameraController() != null, () -> {
+                        if( lumia_hold_switched_to_video && !preview.isVideoRecording() )
+                            takePicturePressed(false, false);
+                    }, 40);
+                }
+                @Override public void stopVideo() {
+                    if( preview.isVideoRecording() )
+                        takePicturePressed(false, false); // stops and saves
+                    if( lumia_hold_switched_to_video ) {
+                        lumia_hold_switched_to_video = false;
+                        waitThen(lumia_camera_key.getGeneration(),
+                                () -> !preview.isVideoRecording() && preview.isVideo(), () -> clickedSwitchVideo(null), 40);
+                    }
+                }
+                @Override public void startBurst() {
+                    lumia_hold_burst = longClickedTakePhoto();
+                    if( !lumia_hold_burst )
+                        takePicture(false); // fast burst not available here: one photo, as a short press
+                }
+                @Override public void stopBurst() {
+                    lumia_hold_burst = false;
+                    takePhotoButtonLongClickCancelled();
+                }
+                @Override public void postDelayed(Runnable r, long ms) { lumia_key_handler.postDelayed(r, ms); }
+                @Override public void cancel(Runnable r) { lumia_key_handler.removeCallbacks(r); }
+            }, ViewConfiguration.getLongPressTimeout());
+        }
+        if( keyDown ) {
+            String mode = LumiaControls.value(preview.getCameraId(), "camera_button_hold", "off");
+            return lumia_camera_key.down(mode, preview.isVideo() && !lumia_hold_switched_to_video);
+        }
+        return lumia_camera_key.up();
+    }
+
+    // review 23.11 #10: Disarm the key separately from cleaning up an active hold.
+    private void cancelLumiaCameraKey() {
+        if( lumia_camera_key == null )
+            return;
+        lumia_camera_key.cancel();
+        if( lumia_hold_burst ) {
+            lumia_hold_burst = false;
+            takePhotoButtonLongClickCancelled();
+        }
+        if( lumia_hold_switched_to_video ) {
+            lumia_hold_switched_to_video = false;
+            if( preview.isVideo() ) {
+                if( app_is_paused )
+                    applicationInterface.setVideoPref(false); // Preview.onPause() saves any active recording.
+                else
+                    clickedSwitchVideo(null);
+            }
+        }
+    }
+
+    /** Runs action on the UI thread once ready() holds, checking every 100 ms up to tries times. */
+    private void waitThen(int generation, java.util.function.BooleanSupplier ready, Runnable action, int tries) {
+        lumia_key_handler.postDelayed(new Runnable() {
+            int left = tries;
+            @Override
+            public void run() {
+                if( isFinishing() || app_is_paused || generation != lumia_camera_key.getGeneration() )
+                    return;
+                if( ready.getAsBoolean() )
+                    action.run();
+                else if( --left > 0 )
+                    lumia_key_handler.postDelayed(this, 100);
+            }
+        }, 100);
     }
 
     public void takePhotoButtonLongClickCancelled() {
@@ -6181,6 +6390,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             Log.d(TAG, "takePhotoButtonLongClickCancelled");
         if( preview.getCameraController() != null && preview.getCameraController().isContinuousBurstInProgress() ) {
             preview.getCameraController().stopContinuousBurst();
+            playWindowsSound(R.raw.win_shutterstop);
         }
     }
 

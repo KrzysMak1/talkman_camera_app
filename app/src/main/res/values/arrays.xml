@@ -144,6 +144,7 @@
         <item>Triangle (1)</item>
         <item>Triangle (2)</item>
         <item>Diagonals</item>
+        <item>Square</item>
     </string-array>
     <string-array name="preference_grid_values">
         <item>preference_grid_none</item>
@@ -158,6 +159,7 @@
         <item>preference_grid_golden_triangle_1</item>
         <item>preference_grid_golden_triangle_2</item>
         <item>preference_grid_diagonals</item>
+        <item>preference_grid_lumia_square</item>
     </string-array>
     <string-array name="preference_stamp_entries">
         <item>No stamp</item>
@@ -322,7 +324,7 @@
     -->
 
     <string-array name="preference_video_max_duration_entries">
-        <item>@string/duration_unlimited</item>
+        <item>@string/duration_windows_3h</item>
         <item>@string/duration_3s</item>
         <item>@string/duration_5s</item>
         <item>@string/duration_10s</item>
