@@ -21,7 +21,8 @@ class SoundPoolManager {
         this.context = context;
     }
 
-    void initSound() {
+    // review 23.11 #4: Serialize pool and sample-map access with release.
+    synchronized void initSound() {
         if( sound_pool == null ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "create new sound_pool");
@@ -39,7 +40,7 @@ class SoundPoolManager {
         }
     }
 
-    void releaseSound() {
+    synchronized void releaseSound() {
         if( sound_pool != null ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "release sound_pool");
@@ -51,7 +52,7 @@ class SoundPoolManager {
 
     /* Must be called before playSound (allowing enough time to load the sound).
      */
-    void loadSound(int resource_id) {
+    synchronized void loadSound(int resource_id) {
         if( sound_pool != null ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "loading sound resource: " + resource_id);
@@ -64,8 +65,8 @@ class SoundPoolManager {
 
     /* Must call loadSound first (allowing enough time to load the sound).
      */
-    void playSound(int resource_id) {
-        if( sound_pool != null ) {
+    synchronized void playSound(int resource_id) {
+        if( sound_pool != null && sound_ids != null ) {
             if( sound_ids.indexOfKey(resource_id) < 0 ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "resource not loaded: " + resource_id);

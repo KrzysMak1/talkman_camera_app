@@ -16,10 +16,23 @@ public class RawImage {
 
     private final DngCreator dngCreator;
     private final Image image;
+    /** Lumia: capture metadata and camera of this RAW (Windows ARC processing). */
+    public final android.hardware.camera2.CaptureResult captureResult;
+    public final String cameraId;
 
     public RawImage(DngCreator dngCreator, Image image) {
+        this(dngCreator, image, null, null);
+    }
+
+    public RawImage(DngCreator dngCreator, Image image, android.hardware.camera2.CaptureResult captureResult, String cameraId) {
         this.dngCreator = dngCreator;
         this.image = image;
+        this.captureResult = captureResult;
+        this.cameraId = cameraId;
+    }
+
+    public Image getImage() {
+        return image;
     }
 
     /** Writes the dng file to the supplied output.
@@ -27,6 +40,14 @@ public class RawImage {
     public void writeImage(OutputStream dngOutput) throws IOException {
         if( MyDebug.LOG )
             Log.d(TAG, "writeImage");
+        if( captureResult != null && cameraId != null && net.sourceforge.opencamera.LumiaWindowsArc.flag("persist.debug.lumia.arc_dng") ) {
+            // R19: the Windows DNG (original ARC encoder); null keeps DngCreator
+            byte [] windows = net.sourceforge.opencamera.LumiaWindowsArc.windowsDng(image, captureResult, cameraId);
+            if( windows != null ) {
+                dngOutput.write(windows);
+                return;
+            }
+        }
         try {
             dngCreator.writeImage(dngOutput, image);
         }

@@ -1,0 +1,111 @@
+package net.sourceforge.opencamera;
+
+import androidx.exifinterface.media.ExifInterface;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+
+/** Lossless preparation of a Windows ARC render for the existing JPEG writer. */
+final class LumiaArcJpeg {
+    private LumiaArcJpeg() {}
+
+    /** Only the even crop's chroma pairs reach YuvImage. Leave the luma and stride intact. */
+    static void swapCrop(byte[] data, int stride, int height, int left, int top,
+                         int width, int rows) {
+        int begin = stride * height + top / 2 * stride + left;
+        int chromaRows = rows / 2;
+        if ((long) width * chromaRows < 1024 * 1024
+                || Runtime.getRuntime().availableProcessors() < 2) {
+            swapRows(data, stride, begin, width, chromaRows);
+            return;
+        }
+
+        int halfRows = chromaRows / 2;
+        int middle = begin + halfRows * stride;
+        Thread worker;
+        try {
+            worker = new Thread(() -> swapRows(data, stride, begin, width, halfRows),
+                    "LumiaArcChroma");
+            worker.start();
+        } catch (SecurityException | OutOfMemoryError unavailable) {
+            // No thread started. Convert the complete crop on the saver thread.
+            swapRows(data, stride, begin, width, chromaRows);
+            return;
+        }
+        swapRows(data, stride, middle, width, chromaRows - halfRows);
+        boolean interrupted = false;
+        while (true) {
+            try {
+                worker.join();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
+
+    private static void swapRows(byte[] data, int stride, int start, int width, int rows) {
+        for (int row = 0; row < rows; row++, start += stride) {
+            for (int i = start, end = start + width; i < end; i += 2) {
+                byte u = data[i];
+                data[i] = data[i + 1];
+                data[i + 1] = u;
+            }
+        }
+    }
+
+    static void copyTags(ExifInterface src, ExifInterface dst, int rotation, int flash)
+            throws IllegalAccessException {
+        for (Field field : ExifInterface.class.getFields()) {
+            if (!field.getName().startsWith("TAG_") || field.getType() != String.class) continue;
+            String tag = (String) field.get(null);
+            String v = src.getAttribute(tag);
+            if (v == null) continue;
+            switch (tag) {
+                case ExifInterface.TAG_IMAGE_WIDTH: case ExifInterface.TAG_IMAGE_LENGTH:
+                case ExifInterface.TAG_PIXEL_X_DIMENSION: case ExifInterface.TAG_PIXEL_Y_DIMENSION:
+                case ExifInterface.TAG_JPEG_INTERCHANGE_FORMAT:
+                case ExifInterface.TAG_JPEG_INTERCHANGE_FORMAT_LENGTH:
+                case ExifInterface.TAG_THUMBNAIL_IMAGE_WIDTH:
+                case ExifInterface.TAG_THUMBNAIL_IMAGE_LENGTH:
+                case ExifInterface.TAG_ORIENTATION:
+                    continue;
+            }
+            try { dst.setAttribute(tag, v); } catch (Exception ignored) {}
+        }
+        int o = rotation == 90 ? ExifInterface.ORIENTATION_ROTATE_90
+                : rotation == 180 ? ExifInterface.ORIENTATION_ROTATE_180
+                : rotation == 270 ? ExifInterface.ORIENTATION_ROTATE_270
+                : ExifInterface.ORIENTATION_NORMAL;
+        String srcOrientation = src.getAttribute(ExifInterface.TAG_ORIENTATION);
+        dst.setAttribute(ExifInterface.TAG_ORIENTATION,
+                rotation != 0 || srcOrientation == null ? String.valueOf(o) : srcOrientation);
+        if (flash >= 0)
+            dst.setAttribute(ExifInterface.TAG_FLASH, Integer.toString(flash));
+        dst.setAttribute(ExifInterface.TAG_SOFTWARE, "Aparat Lumia / Windows ARC");
+    }
+
+    /** The pinned ExifInterface 1.4.2 (unminified) uses this serializer in
+     * saveAttributes(). Fresh YuvImage/Bitmap JPEGs have no EXIF thumbnail
+     * to cache before serialization. The caller uses saveAttributes() if
+     * the dependency's private method is missing or fails. */
+    static byte[] writeExif(ExifInterface src, byte[] encoded, int rotation, int flash) throws Exception {
+        ByteArrayInputStream pixels = new ByteArrayInputStream(encoded);
+        ExifInterface dst = new ExifInterface(pixels);
+        if (dst.hasThumbnail()) throw new IOException("unexpected ARC JPEG thumbnail");
+        copyTags(src, dst, rotation, flash);
+        pixels.reset();
+        ByteArrayOutputStream out = new ByteArrayOutputStream(encoded.length + 4096);
+        Method writer = ExifInterface.class.getDeclaredMethod(
+                "saveJpegAttributes", InputStream.class, OutputStream.class);
+        writer.setAccessible(true);
+        writer.invoke(dst, pixels, out);
+        return out.toByteArray();
+    }
+}

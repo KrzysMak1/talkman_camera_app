@@ -28,6 +28,8 @@ public class CameraController1 extends CameraController {
     private static final String TAG = "CameraController1";
 
     private Camera camera;
+    private net.sourceforge.opencamera.LumiaContrastFocus lumia_focus;
+    private String lumia_logical_focus = "focus_mode_auto";
     private int display_orientation;
     private final Camera.CameraInfo camera_info = new Camera.CameraInfo();
     private String iso_key;
@@ -66,7 +68,8 @@ public class CameraController1 extends CameraController {
             Log.d(TAG, "create new CameraController1: " + cameraId);
         this.camera_error_cb = camera_error_cb;
         try {
-            camera = Camera.open(cameraId);
+            camera = net.sourceforge.opencamera.LumiaControls.openCamera(cameraId);
+            net.sourceforge.opencamera.LumiaControls.onCameraOpen(camera, cameraId);
         }
         catch(RuntimeException e) {
             MyDebug.logStackTrace(TAG, "failed to open camera", e);
@@ -137,6 +140,7 @@ public class CameraController1 extends CameraController {
     }
 
     public void release() {
+        if( lumia_focus != null ) lumia_focus.close();
         if( camera != null ) {
             // have had crashes when this is called from Preview/CloseCameraTask.
             camera.release();
@@ -1057,6 +1061,8 @@ public class CameraController1 extends CameraController {
 
     @Override
     public void setFocusValue(String focus_value) {
+        if( lumia_focus != null ) lumia_focus.cancel(false);
+        lumia_logical_focus = focus_value;
         Camera.Parameters parameters = this.getParameters();
         switch(focus_value) {
             case "focus_mode_auto":
@@ -1123,6 +1129,7 @@ public class CameraController1 extends CameraController {
 
     @Override
     public String getFocusValue() {
+        if( lumia_focus != null && lumia_focus.ownsLens() ) return lumia_logical_focus;
         // returns "" if Parameters.getFocusMode() returns null
         Camera.Parameters parameters = this.getParameters();
         String focus_mode = parameters.getFocusMode();
@@ -1474,6 +1481,7 @@ public class CameraController1 extends CameraController {
 
     @Override
     public boolean supportsAutoFocus() {
+        if( usesLumiaContrastFocus() && lumia_focus != null && lumia_focus.ownsLens() ) return true;
         try {
             Camera.Parameters parameters = this.getParameters();
             String focus_mode = parameters.getFocusMode();
@@ -1577,7 +1585,9 @@ public class CameraController1 extends CameraController {
         if( MyDebug.LOG )
             Log.d(TAG, "startPreview");
         try {
+            net.sourceforge.opencamera.LumiaControls.beforePreview(camera, getCameraId());
             camera.startPreview();
+            net.sourceforge.opencamera.LumiaControls.afterPreview(camera, getCameraId());
         }
         catch(RuntimeException e) {
             MyDebug.logStackTrace(TAG, "failed to start preview", e);
@@ -1595,6 +1605,7 @@ public class CameraController1 extends CameraController {
 
     @Override
     public void stopPreview() {
+        if( lumia_focus != null ) lumia_focus.cancel(true);
         if( camera != null ) {
             // have had crashes when this is called from Preview/CloseCameraTask.
             camera.stopPreview();
@@ -1636,8 +1647,22 @@ public class CameraController1 extends CameraController {
         }
     }
 
+    public boolean usesLumiaContrastFocus() {
+        return net.sourceforge.opencamera.LumiaContrastFocus.requested(getCameraId()) &&
+            ("focus_mode_auto".equals(lumia_logical_focus) || "focus_mode_macro".equals(lumia_logical_focus));
+    }
+
+    public boolean holdingLumiaFocus() {
+        return lumia_focus != null && lumia_focus.ownsLens();
+    }
+
     @Override
     public void autoFocus(final CameraController.AutoFocusCallback cb, boolean capture_follows_autofocus_hint) {
+        if( usesLumiaContrastFocus() ) {
+            if( lumia_focus == null ) lumia_focus = new net.sourceforge.opencamera.LumiaContrastFocus(camera);
+            if( lumia_focus.start(cb::onAutoFocus) ) return;
+        }
+        final long native_focus_started = android.os.SystemClock.elapsedRealtime();
         if( MyDebug.LOG )
             Log.d(TAG, "autoFocus");
         class MyAutoFocusCallback implements Camera.AutoFocusCallback {
@@ -1653,6 +1678,7 @@ public class CameraController1 extends CameraController {
                     if( !done_autofocus ) {
                         Log.e(TAG, "autofocus timeout!");
                         done_autofocus = true;
+                        net.sourceforge.opencamera.LumiaControls.recordNativeAutoFocus(getCameraId(), false, android.os.SystemClock.elapsedRealtime()-native_focus_started);
                         cb.onAutoFocus(false);
                     }
                 }
@@ -1676,6 +1702,7 @@ public class CameraController1 extends CameraController {
                 // update: also the done_autofocus flag is needed in case we had an autofocus timeout, see above
                 if( !done_autofocus ) {
                     done_autofocus = true;
+                    net.sourceforge.opencamera.LumiaControls.recordNativeAutoFocus(getCameraId(), success, android.os.SystemClock.elapsedRealtime()-native_focus_started);
                     cb.onAutoFocus(success);
                 }
                 else {
@@ -1715,6 +1742,7 @@ public class CameraController1 extends CameraController {
 
     @Override
     public void cancelAutoFocus() {
+        if( lumia_focus != null ) lumia_focus.cancel(true);
         try {
             camera.cancelAutoFocus();
             if( autofocus_timeout_handler != null ) {
@@ -1871,6 +1899,7 @@ public class CameraController1 extends CameraController {
     }
 
     public void takePicture(final CameraController.PictureCallback picture, final ErrorCallback error) {
+        net.sourceforge.opencamera.LumiaControls.recordRearCapture(camera, getCameraId());
         if( MyDebug.LOG )
             Log.d(TAG, "takePicture");
 

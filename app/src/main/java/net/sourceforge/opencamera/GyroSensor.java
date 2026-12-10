@@ -243,6 +243,28 @@ public class GyroSensor implements SensorEventListener {
         return this.is_upright;
     }
 
+    /** Signed vertical correction to a target, in radians. Positive means the target is above the device aim. */
+    float getTargetPitchError(int targetIndex) {
+        if (!hasTarget) {
+            return 0f;
+        }
+        float[] target = targetVectors.get(Math.min(targetIndex, targetVectors.size() - 1));
+        // The Y component of the inverse-transformed target, as used by the stock portrait gyro spot.
+        float up = currentRotationMatrix[1] * target[0] + currentRotationMatrix[4] * target[1]
+                + currentRotationMatrix[7] * target[2];
+        return (float) Math.asin(Math.max(-1f, Math.min(1f, up)));
+    }
+
+    public float getTargetAngleTolerance() {
+        return targetAngle;
+    }
+
+    /** Smoothed angular velocity around the initial up axis, positive when panning right. */
+    public float getRightwardAngularSpeed() {
+        return -(currentRotationMatrix[3] * gyroVector[0] + currentRotationMatrix[4] * gyroVector[1]
+                + currentRotationMatrix[5] * gyroVector[2]);
+    }
+
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
     }

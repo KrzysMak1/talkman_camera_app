@@ -1,0 +1,1872 @@
+[
+ {
+  "id": "capture_mode",
+  "title": "Tryb aparatu",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Zdjęcie",
+    "value": "false"
+   },
+   {
+    "label": "Film",
+    "value": "true"
+   }
+  ],
+  "default": "false",
+  "implementation": "native",
+  "detail": "",
+  "scope": "both",
+  "native_key": "is_video",
+  "kind": "boolean"
+ },
+ {
+  "id": "pro",
+  "title": "Tryb profesjonalny / ręczne ustawienia",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Auto",
+    "value": "auto"
+   },
+   {
+    "label": "Pro",
+    "value": "pro"
+   }
+  ],
+  "default": "auto",
+  "implementation": "vendor",
+  "detail": "Ustawienia ISO, czasu, ostrości i balansu bieli są dostępne poniżej.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "rich_capture",
+  "title": "Rich Capture",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "off"
+   },
+   {
+    "label": "Automatyczne",
+    "value": "auto"
+   },
+   {
+    "label": "Włączone",
+    "value": "on"
+   }
+  ],
+  "default": "auto",
+  "implementation": "device",
+  "detail": "Oryginalna decyzja Windows (Nips3A): zwykłe zdjęcie albo seria HDR łączona przez MultiFrame_HDR. Włączone działa jak Automatyczne; brak edytora Rich Capture.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "hdr",
+  "title": "HDR / automatyczny HDR",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Wyłączony",
+    "value": "off"
+   },
+   {
+    "label": "Auto",
+    "value": "auto"
+   },
+   {
+    "label": "Włączony",
+    "value": "on"
+   }
+  ],
+  "default": "off",
+  "implementation": "windows_ui",
+  "detail": "Auto-HDR i HDR jak w Windows (Rich Capture, bracketing Nips3A, ARC); przełącznik na ekranie aparatu.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "dynamic_flash",
+  "title": "Dynamic Flash",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Wyłączony",
+    "value": "off"
+   },
+   {
+    "label": "Auto",
+    "value": "auto"
+   },
+   {
+    "label": "Włączony",
+    "value": "on"
+   }
+  ],
+  "default": "auto",
+  "implementation": "device",
+  "detail": "Para klatek bez lampy i z lampą łączona przez oryginalny MultiFrame_FnF, gdy lampa błyska. Brak późniejszej regulacji siły błysku.",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "dynamic_flash_mix",
+  "title": "Siła błysku po zrobieniu zdjęcia",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "0%",
+    "value": "0"
+   },
+   {
+    "label": "25%",
+    "value": "25"
+   },
+   {
+    "label": "50%",
+    "value": "50"
+   },
+   {
+    "label": "75%",
+    "value": "75"
+   },
+   {
+    "label": "100%",
+    "value": "100"
+   }
+  ],
+  "default": "50",
+  "implementation": "pending",
+  "detail": "Regulacja po wykonaniu zdjęcia wymaga danych Dynamic Flash.",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "living_images",
+  "title": "Living Images / żywe obrazy",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "off"
+   },
+   {
+    "label": "Auto — wykrywanie ruchu",
+    "value": "auto"
+   },
+   {
+    "label": "Włączone",
+    "value": "on"
+   }
+  ],
+  "default": "on",
+  "implementation": "device",
+  "detail": "Jak w Lumia Camera z Windows: sekunda przed migawką (tył 1,0 s, przód 0,7 s, H.264 30 kl./s) i jej pierwsza klatka w pliku JPG w formacie Microsoft Living Image. Zdjęcie bez ruchu dostaje podtyp .Disabled i jest pokazywane jako zwykłe zdjęcie, jak w Windows.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): „Przechwytywanie obrazów na żywo”, przełącznik."
+ },
+ {
+  "id": "living_motion",
+  "title": "Automatyczne wykrywanie ruchu Living Images",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "true",
+  "implementation": "windows_ui",
+  "detail": "Wykrywanie ruchu jak w Windows: klip bez ruchu oznaczany .Disabled (zgodność 47 z 51 zdjęć Windows).",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "panorama",
+  "title": "Panorama",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Wyłączona",
+    "value": "off"
+   },
+   {
+    "label": "Pozioma",
+    "value": "horizontal"
+   },
+   {
+    "label": "Pionowa",
+    "value": "vertical"
+   }
+  ],
+  "default": "off",
+  "implementation": "windows_ui",
+  "detail": "Panorama w interfejsie Windows, gdy aparat ją obsługuje (silnik Open Camera, żyroskop).",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): brak tej opcji w ustawieniach ani na ekranie głównym aplikacji na Lumii 950."
+ },
+ {
+  "id": "burst",
+  "title": "Zdjęcia seryjne",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Pojedyncze",
+    "value": "1"
+   },
+   {
+    "label": "3 zdjęcia",
+    "value": "3"
+   },
+   {
+    "label": "5 zdjęć",
+    "value": "5"
+   },
+   {
+    "label": "10 zdjęć",
+    "value": "10"
+   }
+  ],
+  "default": "1",
+  "implementation": "native",
+  "detail": "Kolejne pełne zdjęcia; nie jest to potwierdzenie szybkości serii Windowsa.",
+  "scope": "both",
+  "native_key": "preference_burst_mode",
+  "kind": "string"
+ },
+ {
+  "id": "best_shot",
+  "title": "Najlepsze ujęcie / wybór zdjęcia z serii",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Wyłączony",
+    "value": "off"
+   },
+   {
+    "label": "Wybór ręczny",
+    "value": "manual"
+   },
+   {
+    "label": "Wybór automatyczny",
+    "value": "auto"
+   }
+  ],
+  "default": "off",
+  "implementation": "pending",
+  "detail": "Wybór najlepszej klatki wymaga dodatkowego przetwarzania zdjęć serii.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): brak tej opcji w ustawieniach ani na ekranie głównym aplikacji na Lumii 950."
+ },
+ {
+  "id": "bracketing",
+  "title": "Bracketing ekspozycji",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Wyłączony",
+    "value": "off"
+   },
+   {
+    "label": "3 zdjęcia",
+    "value": "3"
+   },
+   {
+    "label": "5 zdjęć",
+    "value": "5"
+   }
+  ],
+  "default": "off",
+  "implementation": "not_on_950",
+  "detail": "Aplikacja Windows na Lumii 950 nie ma bracketingu; serię robi przytrzymanie przycisku aparatu.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): brak tej opcji w ustawieniach ani na ekranie głównym aplikacji na Lumii 950."
+ },
+ {
+  "id": "bracket_ev",
+  "title": "Zakres bracketingu",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "0.5 EV",
+    "value": "0.5"
+   },
+   {
+    "label": "1 EV",
+    "value": "1"
+   },
+   {
+    "label": "2 EV",
+    "value": "2"
+   },
+   {
+    "label": "3 EV",
+    "value": "3"
+   }
+  ],
+  "default": "2",
+  "implementation": "not_on_950",
+  "detail": "Parametr bracketingu, którego Windows na Lumii 950 nie ma.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): brak tej opcji w ustawieniach ani na ekranie głównym aplikacji na Lumii 950."
+ },
+ {
+  "id": "iso",
+  "title": "Czułość ISO",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "Auto",
+    "value": "auto"
+   },
+   {
+    "label": "50",
+    "value": "ISO50"
+   },
+   {
+    "label": "100",
+    "value": "ISO100"
+   },
+   {
+    "label": "200",
+    "value": "ISO200"
+   },
+   {
+    "label": "400",
+    "value": "ISO400"
+   },
+   {
+    "label": "800",
+    "value": "ISO800"
+   },
+   {
+    "label": "1600",
+    "value": "ISO1600"
+   },
+   {
+    "label": "3200",
+    "value": "ISO3200"
+   }
+  ],
+  "default": "auto",
+  "implementation": "vendor",
+  "detail": "Wartości niezgłaszane przez sterownik są zachowane jako nieaktywne.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): tył Auto, 50–3200; przód Auto, 100–1600."
+ },
+ {
+  "id": "shutter",
+  "title": "Czas migawki",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "Auto",
+    "value": "0"
+   },
+   {
+    "label": "1/16000 s",
+    "value": "0.0625"
+   },
+   {
+    "label": "1/8000 s",
+    "value": "0.125"
+   },
+   {
+    "label": "1/4000 s",
+    "value": "0.25"
+   },
+   {
+    "label": "1/2000 s",
+    "value": "0.5"
+   },
+   {
+    "label": "1/1000 s",
+    "value": "1"
+   },
+   {
+    "label": "1/500 s",
+    "value": "2"
+   },
+   {
+    "label": "1/250 s",
+    "value": "4"
+   },
+   {
+    "label": "1/125 s",
+    "value": "8"
+   },
+   {
+    "label": "1/60 s",
+    "value": "16.666667"
+   },
+   {
+    "label": "1/30 s",
+    "value": "33.333333"
+   },
+   {
+    "label": "1/15 s",
+    "value": "66.666667"
+   },
+   {
+    "label": "1/8 s",
+    "value": "125"
+   },
+   {
+    "label": "1/4 s",
+    "value": "250"
+   },
+   {
+    "label": "1/2 s",
+    "value": "500"
+   },
+   {
+    "label": "1 s",
+    "value": "1000"
+   },
+   {
+    "label": "2 s",
+    "value": "2000"
+   },
+   {
+    "label": "4 s",
+    "value": "4000"
+   }
+  ],
+  "default": "0",
+  "implementation": "vendor",
+  "detail": "Zweryfikowano do 4 s z tyłu i do 1 s z przodu. Wartości poza zakresem nie są wysyłane do sterownika.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): Auto, 1/16000–4 s."
+ },
+ {
+  "id": "ev",
+  "title": "Korekcja ekspozycji EV",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "-3.0 EV",
+    "value": "-18"
+   },
+   {
+    "label": "-2.5 EV",
+    "value": "-15"
+   },
+   {
+    "label": "-2.0 EV",
+    "value": "-12"
+   },
+   {
+    "label": "-1.5 EV",
+    "value": "-9"
+   },
+   {
+    "label": "-1.0 EV",
+    "value": "-6"
+   },
+   {
+    "label": "-0.5 EV",
+    "value": "-3"
+   },
+   {
+    "label": "+0.0 EV",
+    "value": "0"
+   },
+   {
+    "label": "+0.5 EV",
+    "value": "3"
+   },
+   {
+    "label": "+1.0 EV",
+    "value": "6"
+   },
+   {
+    "label": "+1.5 EV",
+    "value": "9"
+   },
+   {
+    "label": "+2.0 EV",
+    "value": "12"
+   },
+   {
+    "label": "+2.5 EV",
+    "value": "15"
+   },
+   {
+    "label": "+3.0 EV",
+    "value": "18"
+   }
+  ],
+  "default": "0",
+  "implementation": "vendor",
+  "detail": "",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): −3,0…+3,0 EV."
+ },
+ {
+  "id": "ae_lock",
+  "title": "Blokada ekspozycji AE",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "false",
+  "implementation": "vendor",
+  "detail": "",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "metering",
+  "title": "Pomiar ekspozycji",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "Średni",
+    "value": "frame-average"
+   },
+   {
+    "label": "Centralny",
+    "value": "center-weighted"
+   },
+   {
+    "label": "Punktowy",
+    "value": "spot-metering"
+   }
+  ],
+  "default": "frame-average",
+  "implementation": "vendor",
+  "detail": "",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "focus",
+  "title": "Tryb ostrości",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "Automatyczna",
+    "value": "auto"
+   },
+   {
+    "label": "Ciągła — zdjęcia",
+    "value": "continuous-picture"
+   },
+   {
+    "label": "Ciągła — film",
+    "value": "continuous-video"
+   },
+   {
+    "label": "Makro",
+    "value": "macro"
+   },
+   {
+    "label": "Nieskończoność",
+    "value": "infinity"
+   },
+   {
+    "label": "Ręczna",
+    "value": "manual"
+   }
+  ],
+  "default": "auto",
+  "implementation": "vendor",
+  "detail": "Przedni moduł ma stałą ostrość; nie otrzymuje komend silnika.",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "focus_position",
+  "title": "Ręczna pozycja ostrości",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "0 / 100",
+    "value": "0"
+   },
+   {
+    "label": "5 / 100",
+    "value": "5"
+   },
+   {
+    "label": "10 / 100",
+    "value": "10"
+   },
+   {
+    "label": "15 / 100",
+    "value": "15"
+   },
+   {
+    "label": "20 / 100",
+    "value": "20"
+   },
+   {
+    "label": "25 / 100",
+    "value": "25"
+   },
+   {
+    "label": "30 / 100",
+    "value": "30"
+   },
+   {
+    "label": "35 / 100",
+    "value": "35"
+   },
+   {
+    "label": "40 / 100",
+    "value": "40"
+   },
+   {
+    "label": "45 / 100",
+    "value": "45"
+   },
+   {
+    "label": "50 / 100",
+    "value": "50"
+   },
+   {
+    "label": "55 / 100",
+    "value": "55"
+   },
+   {
+    "label": "60 / 100",
+    "value": "60"
+   },
+   {
+    "label": "65 / 100",
+    "value": "65"
+   },
+   {
+    "label": "70 / 100",
+    "value": "70"
+   },
+   {
+    "label": "75 / 100",
+    "value": "75"
+   },
+   {
+    "label": "80 / 100",
+    "value": "80"
+   },
+   {
+    "label": "85 / 100",
+    "value": "85"
+   },
+   {
+    "label": "90 / 100",
+    "value": "90"
+   },
+   {
+    "label": "95 / 100",
+    "value": "95"
+   },
+   {
+    "label": "100 / 100",
+    "value": "100"
+   }
+  ],
+  "default": "50",
+  "implementation": "vendor",
+  "detail": "Ruch mechanizmu jest obsługiwany; dokładność optyczna nadal zależy od strojenia ROM-u.",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): ręczna ostrość od nieskończoności do makro (suwak)."
+ },
+ {
+  "id": "touch_focus",
+  "title": "Dotknięcie kadru — ustaw ostrość",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "Dotknij wybranego punktu podglądu",
+    "value": "touch"
+   }
+  ],
+  "default": "touch",
+  "implementation": "device",
+  "detail": "Użyj dotknięcia podglądu. Przedni moduł ma stałą ostrość.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "wb",
+  "title": "Balans bieli",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "Auto",
+    "value": "auto"
+   },
+   {
+    "label": "Żarowe",
+    "value": "incandescent"
+   },
+   {
+    "label": "Świetlówka",
+    "value": "fluorescent"
+   },
+   {
+    "label": "Dzień",
+    "value": "daylight"
+   },
+   {
+    "label": "Pochmurno",
+    "value": "cloudy-daylight"
+   },
+   {
+    "label": "Ręczny Kelvin",
+    "value": "kelvin"
+   },
+   {
+    "label": "Ręczny RGB — neutralny",
+    "value": "rgb-unity"
+   }
+  ],
+  "default": "auto",
+  "implementation": "vendor",
+  "detail": "Oryginalny kod Windowsa i kalibracja tego egzemplarza: Auto, presety oraz ręczny Kelvin dla obu modułów.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): Auto, słonecznie, pochmurno, świetlówka, żarówka. Bez suwaka Kelvin i bez ręcznego RGB."
+ },
+ {
+  "id": "kelvin",
+  "title": "Temperatura barwowa",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "2300 K",
+    "value": "2300"
+   },
+   {
+    "label": "2500 K",
+    "value": "2500"
+   },
+   {
+    "label": "3000 K",
+    "value": "3000"
+   },
+   {
+    "label": "3200 K",
+    "value": "3200"
+   },
+   {
+    "label": "4000 K",
+    "value": "4000"
+   },
+   {
+    "label": "4500 K",
+    "value": "4500"
+   },
+   {
+    "label": "5000 K",
+    "value": "5000"
+   },
+   {
+    "label": "5500 K",
+    "value": "5500"
+   },
+   {
+    "label": "6000 K",
+    "value": "6000"
+   },
+   {
+    "label": "6500 K",
+    "value": "6500"
+   },
+   {
+    "label": "7000 K",
+    "value": "7000"
+   },
+   {
+    "label": "7500 K",
+    "value": "7500"
+   }
+  ],
+  "default": "5500",
+  "implementation": "vendor",
+  "detail": "Oryginalne przeliczenie Windowsa dla tego sensora, zakres sterownika Windows 2300–7500 K. Wybranie temperatury włącza ręczny balans bieli.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): brak — Windows ma tylko presety."
+ },
+ {
+  "id": "awb_lock",
+  "title": "Blokada balansu bieli AWB",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "false",
+  "implementation": "vendor",
+  "detail": "",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "zoom",
+  "title": "Zoom",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "1.0×",
+    "value": "1.0"
+   },
+   {
+    "label": "1.5×",
+    "value": "1.5"
+   },
+   {
+    "label": "2.0×",
+    "value": "2.0"
+   },
+   {
+    "label": "2.5×",
+    "value": "2.5"
+   },
+   {
+    "label": "3.0×",
+    "value": "3.0"
+   },
+   {
+    "label": "4.0×",
+    "value": "4.0"
+   }
+  ],
+  "default": "1.0",
+  "implementation": "vendor",
+  "detail": "Rzeczywisty zoom cyfrowy udostępniony przez sterownik.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "pureview_zoom",
+  "title": "Przetwarzanie / zoom PureView",
+  "group": "Pro — ekspozycja i ostrość",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "off"
+   },
+   {
+    "label": "Auto",
+    "value": "auto"
+   }
+  ],
+  "default": "off",
+  "implementation": "pending",
+  "detail": "Algorytmy oversamplingu Microsoft nie zostały przeniesione; zwykły zoom jest osobną działającą opcją.",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "aspect",
+  "title": "Proporcje zdjęcia",
+  "group": "Format i rozdzielczość",
+  "values": [
+   {
+    "label": "4:3",
+    "value": "4:3"
+   },
+   {
+    "label": "16:9",
+    "value": "16:9"
+   }
+  ],
+  "default": "4:3",
+  "implementation": "vendor",
+  "detail": "Wybierana jest największa obsługiwana rozdzielczość o tych proporcjach.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): 16:9 / 4:3 (oba aparaty)."
+ },
+ {
+  "id": "resolution",
+  "title": "Rozdzielczość zdjęć",
+  "group": "Format i rozdzielczość",
+  "values": [
+   {
+    "label": "Pełna rozdzielczość modułu",
+    "value": "full"
+   },
+   {
+    "label": "5 MP",
+    "value": "5"
+   },
+   {
+    "label": "8 MP",
+    "value": "8"
+   },
+   {
+    "label": "20 MP",
+    "value": "20"
+   }
+  ],
+  "default": "full",
+  "implementation": "vendor",
+  "detail": "Tylny aparat: do 5344×4008; przedni: do 2592×1944. Brakująca rozdzielczość pozostaje oznaczona.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): tylko trzy możliwości dla tyłu: JPEG (16 MP) / JPEG (8 MP) / JPEG (8 MP) + DNG (16 MP); przód bez wyboru rozmiaru."
+ },
+ {
+  "id": "format",
+  "title": "Format zapisu",
+  "group": "Format i rozdzielczość",
+  "values": [
+   {
+    "label": "JPEG",
+    "value": "jpeg"
+   },
+   {
+    "label": "JPEG + DNG RAW",
+    "value": "jpeg-dng"
+   },
+   {
+    "label": "DNG RAW",
+    "value": "dng"
+   }
+  ],
+  "default": "jpeg",
+  "implementation": "mixed",
+  "detail": "JPEG korzysta ze sprawdzonego toru aparatu. RAW/DNG korzysta z systemowego Camera2; surowe klatki obu sensorów są dostępne. Profil DNG i pełna zgodność obrazu z Windowsem nadal wymagają strojenia.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): DNG wyłącznie razem z JPEG 8 MP (JPEG (8 MP) + DNG (16 MP)); bez samego DNG."
+ },
+ {
+  "id": "dual_resolution",
+  "title": "Jednoczesny zapis 5 MP i pełnej rozdzielczości",
+  "group": "Format i rozdzielczość",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "false",
+  "implementation": "not_on_950",
+  "detail": "Zapis 5 MP + pełna rozdzielczość miała Lumia 1020; na 950 Windows oferuje JPEG albo JPEG + DNG (opcja Format).",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): brak tej opcji w ustawieniach ani na ekranie głównym aplikacji na Lumii 950."
+ },
+ {
+  "id": "jpeg_quality",
+  "title": "Jakość JPEG",
+  "group": "Format i rozdzielczość",
+  "values": [
+   {
+    "label": "Najlepsza",
+    "value": "100"
+   },
+   {
+    "label": "Wysoka",
+    "value": "95"
+   },
+   {
+    "label": "Standardowa",
+    "value": "90"
+   }
+  ],
+  "default": "95",
+  "implementation": "native",
+  "detail": "",
+  "scope": "both",
+  "native_key": "preference_quality",
+  "kind": "string"
+ },
+ {
+  "id": "flash",
+  "title": "Lampa błyskowa",
+  "group": "Lampa i stabilizacja",
+  "values": [
+   {
+    "label": "Wyłączona",
+    "value": "flash_off"
+   },
+   {
+    "label": "Auto",
+    "value": "flash_auto"
+   },
+   {
+    "label": "Włączona",
+    "value": "flash_on"
+   },
+   {
+    "label": "Światło ciągłe",
+    "value": "flash_torch"
+   }
+  ],
+  "default": "flash_off",
+  "implementation": "native",
+  "detail": "Sterownik oferuje te tryby; kompletna synchronizacja i kolory lampy nadal wymagają strojenia.",
+  "scope": "rear",
+  "native_key": "flash_value_{cam}",
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): na ekranie głównym: lampa, HDR (Rich Capture), samowyzwalacz."
+ },
+ {
+  "id": "rgb_flash",
+  "title": "Automatyczna barwa lampy RGB",
+  "group": "Lampa i stabilizacja",
+  "values": [
+   {
+    "label": "Auto",
+    "value": "auto"
+   },
+   {
+    "label": "Ciepła",
+    "value": "warm"
+   },
+   {
+    "label": "Neutralna",
+    "value": "neutral"
+   },
+   {
+    "label": "Chłodna",
+    "value": "cool"
+   }
+  ],
+  "default": "auto",
+  "implementation": "hardware_limit",
+  "detail": "Diody lampy są podłączone jako jeden przełącznik (GPIO 12); barwy nie da się sterować.",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "selfie_flash",
+  "title": "Doświetlanie selfie ekranem",
+  "group": "Lampa i stabilizacja",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "flash_off"
+   },
+   {
+    "label": "Błysk ekranu",
+    "value": "flash_frontscreen_on"
+   },
+   {
+    "label": "Stałe światło ekranu",
+    "value": "flash_frontscreen_torch"
+   }
+  ],
+  "default": "flash_off",
+  "implementation": "native",
+  "detail": "",
+  "scope": "front",
+  "native_key": "flash_value_{cam}",
+  "kind": "string"
+ },
+ {
+  "id": "ois",
+  "title": "Stabilizacja optyczna OIS",
+  "group": "Lampa i stabilizacja",
+  "values": [
+   {
+    "label": "Auto",
+    "value": "auto"
+   },
+   {
+    "label": "Wyłączona",
+    "value": "off"
+   },
+   {
+    "label": "Włączona",
+    "value": "on"
+   }
+  ],
+  "default": "auto",
+  "implementation": "hardware_limit",
+  "detail": "OIS działa automatycznie w trybach Windows (wizjer, zdjęcie, film); aplikacja Windows też nie ma przełącznika.",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "video_stabilization",
+  "title": "Cyfrowa stabilizacja filmu",
+  "group": "Lampa i stabilizacja",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "false",
+  "implementation": "pending",
+  "detail": "Bieżący sterownik zgłasza video-stabilization-supported=false.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): „Cyfrowa stabilizacja wideo”, przełącznik (domyślnie wyłączony)."
+ },
+ {
+  "id": "video_resolution",
+  "title": "Rozdzielczość filmu",
+  "group": "Wideo i dźwięk",
+  "values": [
+   {
+    "label": "4K UHD",
+    "value": "8"
+   },
+   {
+    "label": "Full HD 1080p",
+    "value": "6"
+   },
+   {
+    "label": "HD 720p",
+    "value": "5"
+   }
+  ],
+  "default": "6",
+  "implementation": "native",
+  "detail": "4K dotyczy tylnego aparatu; przedni moduł ma najwyżej Full HD.",
+  "scope": "both",
+  "native_key": "video_quality_{cam}",
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): 3840×2160 przy 30/25/24 kl./s; 1920×1080 przy 60/30/25/24; 1280×720 przy 60/30/25/24. Bez 120 kl./s i zwolnionego tempa."
+ },
+ {
+  "id": "video_fps",
+  "title": "Liczba klatek filmu",
+  "group": "Wideo i dźwięk",
+  "values": [
+   {
+    "label": "Domyślna",
+    "value": "default"
+   },
+   {
+    "label": "24 kl./s",
+    "value": "24"
+   },
+   {
+    "label": "25 kl./s",
+    "value": "25"
+   },
+   {
+    "label": "30 kl./s",
+    "value": "30"
+   },
+   {
+    "label": "60 kl./s",
+    "value": "60"
+   },
+   {
+    "label": "120 kl./s",
+    "value": "120"
+   }
+  ],
+  "default": "default",
+  "implementation": "mixed",
+  "detail": "Wartości ponad 30 kl./s wymagają osobnej integracji szybkiego nagrywania w aplikacji.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): 24, 25, 30 i 60 kl./s (60 tylko 1080p i 720p). 120 kl./s to możliwość tego portu, Windows jej nie miał."
+ },
+ {
+  "id": "slow_motion",
+  "title": "Film w zwolnionym tempie",
+  "group": "Wideo i dźwięk",
+  "values": [
+   {
+    "label": "Wyłączony",
+    "value": "off"
+   },
+   {
+    "label": "720p / 120 kl./s",
+    "value": "720p120"
+   }
+  ],
+  "default": "off",
+  "implementation": "windows_ui",
+  "detail": "Zwolnione tempo 720p na ekranie aparatu (ścieżka HFR; ok. 114 kl./s bez dźwięku).",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): brak (lista wideo kończy się na 720p/60). Funkcja ponad Windows."
+ },
+ {
+  "id": "slow_motion_edit",
+  "title": "Edycja odcinka spowolnienia",
+  "group": "Wideo i dźwięk",
+  "values": [
+   {
+    "label": "Cały film",
+    "value": "all"
+   },
+   {
+    "label": "Wybrany odcinek",
+    "value": "range"
+   }
+  ],
+  "default": "all",
+  "implementation": "pending",
+  "detail": "Edytor odcinka i eksport spowolnienia są do wdrożenia.",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "video_focus",
+  "title": "Ostrość w filmie",
+  "group": "Wideo i dźwięk",
+  "values": [
+   {
+    "label": "Ciągła",
+    "value": "continuous-video"
+   },
+   {
+    "label": "Zablokowana",
+    "value": "locked"
+   },
+   {
+    "label": "Ręczna",
+    "value": "manual"
+   }
+  ],
+  "default": "continuous-video",
+  "implementation": "vendor",
+  "detail": "",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "audio",
+  "title": "Nagrywanie dźwięku",
+  "group": "Wideo i dźwięk",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "true",
+  "implementation": "native",
+  "detail": "",
+  "scope": "both",
+  "native_key": "preference_record_audio",
+  "kind": "boolean"
+ },
+ {
+  "id": "audio_channels",
+  "title": "Kanały dźwięku",
+  "group": "Wideo i dźwięk",
+  "values": [
+   {
+    "label": "Domyślne",
+    "value": "audio_default"
+   },
+   {
+    "label": "Mono",
+    "value": "audio_mono"
+   },
+   {
+    "label": "Stereo",
+    "value": "audio_stereo"
+   }
+  ],
+  "default": "audio_default",
+  "implementation": "native",
+  "detail": "Wybór kanałów nie przywraca sam w sobie czułości i kalibracji mikrofonów.",
+  "scope": "both",
+  "native_key": "preference_record_audio_channels",
+  "kind": "string"
+ },
+ {
+  "id": "rich_recording",
+  "title": "Rich Recording / HAAC",
+  "group": "Wideo i dźwięk",
+  "values": [
+   {
+    "label": "Auto",
+    "value": "auto"
+   },
+   {
+    "label": "Wyłączone",
+    "value": "off"
+   },
+   {
+    "label": "Włączone",
+    "value": "on"
+   }
+  ],
+  "default": "auto",
+  "implementation": "pending",
+  "detail": "Wymaga odtworzenia toru mikrofonów i przetwarzania OEM dla RM-1104.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "audio_bass",
+  "title": "Filtr basów / wiatru",
+  "group": "Wideo i dźwięk",
+  "values": [
+   {
+    "label": "Wyłączony",
+    "value": "off"
+   },
+   {
+    "label": "100 Hz",
+    "value": "100"
+   },
+   {
+    "label": "200 Hz",
+    "value": "200"
+   },
+   {
+    "label": "Automatyczny",
+    "value": "auto"
+   }
+  ],
+  "default": "off",
+  "implementation": "pending",
+  "detail": "Filtr oryginalnego toru audio nie jest jeszcze odwzorowany.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "timer",
+  "title": "Samowyzwalacz",
+  "group": "Kadrowanie i obsługa",
+  "values": [
+   {
+    "label": "Wyłączony",
+    "value": "0"
+   },
+   {
+    "label": "2 sekundy",
+    "value": "2"
+   },
+   {
+    "label": "5 sekund",
+    "value": "5"
+   },
+   {
+    "label": "10 sekund",
+    "value": "10"
+   }
+  ],
+  "default": "0",
+  "implementation": "native",
+  "detail": "",
+  "scope": "both",
+  "native_key": "preference_timer",
+  "kind": "string"
+ },
+ {
+  "id": "grid",
+  "title": "Siatka kadrowania",
+  "group": "Kadrowanie i obsługa",
+  "values": [
+   {
+    "label": "Wyłączona",
+    "value": "preference_grid_none"
+   },
+   {
+    "label": "Trójpodział",
+    "value": "preference_grid_3x3"
+   },
+   {
+    "label": "Złoty podział",
+    "value": "preference_grid_phi_3x3"
+   },
+   {
+    "label": "4×2",
+    "value": "preference_grid_4x2"
+   },
+   {
+    "label": "Krzyż",
+    "value": "preference_grid_crosshair"
+   },
+   {
+    "label": "Kwadrat",
+    "value": "preference_grid_lumia_square"
+   }
+  ],
+  "default": "preference_grid_none",
+  "implementation": "native",
+  "detail": "",
+  "scope": "both",
+  "native_key": "preference_grid",
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): Wyłączone / Trójpodział / Złoty podział / Celownik / Kwadrat. Siatki 4×2 Windows nie ma. Kwadrat: linie wyznaczające środkowy kwadrat (bok = krótsza krawędź); Windows rysuje siatki w kodzie, kształt do potwierdzenia zrzutem."
+ },
+ {
+  "id": "mirror",
+  "title": "Lustrzany zapis selfie",
+  "group": "Kadrowanie i obsługa",
+  "values": [
+   {
+    "label": "Wyłączony",
+    "value": "preference_front_camera_mirror_no"
+   },
+   {
+    "label": "Włączony",
+    "value": "preference_front_camera_mirror_photo"
+   }
+  ],
+  "default": "preference_front_camera_mirror_no",
+  "implementation": "native",
+  "detail": "",
+  "scope": "front",
+  "native_key": "preference_front_camera_mirror",
+  "kind": "string"
+ },
+ {
+  "id": "shutter_sound",
+  "title": "Dźwięk migawki",
+  "group": "Kadrowanie i obsługa",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "true",
+  "implementation": "native",
+  "detail": "",
+  "scope": "both",
+  "native_key": "preference_shutter_sound",
+  "kind": "boolean"
+ },
+ {
+  "id": "volume_keys",
+  "title": "Przyciski głośności",
+  "group": "Kadrowanie i obsługa",
+  "values": [
+   {
+    "label": "Migawka",
+    "value": "volume_take_photo"
+   },
+   {
+    "label": "Zoom",
+    "value": "volume_zoom"
+   },
+   {
+    "label": "Ekspozycja",
+    "value": "volume_exposure"
+   }
+  ],
+  "default": "volume_take_photo",
+  "implementation": "native",
+  "detail": "",
+  "scope": "both",
+  "native_key": "preference_volume_keys",
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): brak tej opcji w ustawieniach ani na ekranie głównym aplikacji na Lumii 950."
+ },
+ {
+  "id": "camera_button",
+  "title": "Dwustopniowy przycisk aparatu",
+  "group": "Kadrowanie i obsługa",
+  "values": [
+   {
+    "label": "Ustaw ostrość / zrób zdjęcie",
+    "value": "standard"
+   }
+  ],
+  "default": "standard",
+  "implementation": "device",
+  "detail": "Jak w Windows: wciśnięcie do połowy ustawia ostrość, do końca robi zdjęcie. Gdy aparat jest zamknięty, naciśnięcie go włącza (przy blokadzie — przytrzymanie).",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): osobna opcja „Przytrzymanie przycisku aparatu”: Wideo / Seria zdjęć / Wyłączone."
+ },
+ {
+  "id": "quick_launch",
+  "title": "Szybkie uruchomienie / ekran blokady",
+  "group": "Kadrowanie i obsługa",
+  "values": [
+   {
+    "label": "Jak w Windows",
+    "value": "launch"
+   }
+  ],
+  "default": "launch",
+  "implementation": "device",
+  "detail": "Jak w Windows (instrukcja Lumia 950, s. 80): odblokowany telefon — naciśnięcie klawisza aparatu włącza aparat; zablokowany lub wygaszony — przytrzymanie ok. 1 s włącza aparat już w trakcie trzymania. Nad blokadą widać tylko zdjęcia z tej sesji aparatu.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "tap_capture",
+  "title": "Zdjęcie po dotknięciu kadru",
+  "group": "Kadrowanie i obsługa",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "none"
+   },
+   {
+    "label": "Pojedyncze dotknięcie",
+    "value": "single"
+   },
+   {
+    "label": "Podwójne dotknięcie",
+    "value": "double"
+   }
+  ],
+  "default": "none",
+  "implementation": "native",
+  "detail": "Włączone: dwukrotne dotknięcie, aby uniknąć przypadkowego zdjęcia.",
+  "scope": "both",
+  "native_key": "preference_touch_capture",
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): brak tej opcji w ustawieniach ani na ekranie głównym aplikacji na Lumii 950."
+ },
+ {
+  "id": "storage",
+  "title": "Miejsce zapisu zdjęć i filmów",
+  "group": "Zapis, lokalizacja i zdjęcia",
+  "values": [
+   {
+    "label": "Pamięć telefonu",
+    "value": "internal"
+   },
+   {
+    "label": "Karta microSD — wybierz folder",
+    "value": "sdcard"
+   }
+  ],
+  "default": "internal",
+  "implementation": "storage",
+  "detail": "Folder karty wybiera się systemowym oknem uprawnień. Istniejące zdjęcia pozostają na miejscu.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "location",
+  "title": "Zapis lokalizacji",
+  "group": "Zapis, lokalizacja i zdjęcia",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "false",
+  "implementation": "native",
+  "detail": "Wymaga zgody na lokalizację i rzeczywistej pozycji. GPS telefonu nadal wymaga testu na zewnątrz.",
+  "scope": "both",
+  "native_key": "preference_location",
+  "kind": "boolean"
+ },
+ {
+  "id": "review",
+  "title": "Podgląd zdjęcia po wykonaniu",
+  "group": "Zapis, lokalizacja i zdjęcia",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "false",
+  "implementation": "native",
+  "detail": "",
+  "scope": "both",
+  "native_key": "preference_pause_preview",
+  "kind": "boolean"
+ },
+ {
+  "id": "gallery",
+  "title": "Galeria zdjęć i filmów",
+  "group": "Zapis, lokalizacja i zdjęcia",
+  "values": [
+   {
+    "label": "Otwórz galerię",
+    "value": "open"
+   }
+  ],
+  "default": "open",
+  "implementation": "gallery",
+  "detail": "Otwiera systemowy widok zdjęć. Udostępnianie i zwykła edycja zależą od zainstalowanej galerii.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "rich_edit",
+  "title": "Edycja Rich Capture / Dynamic Flash",
+  "group": "Zapis, lokalizacja i zdjęcia",
+  "values": [
+   {
+    "label": "Otwórz edytor",
+    "value": "open"
+   }
+  ],
+  "default": "open",
+  "implementation": "windows_ui",
+  "detail": "Zdjęcia HDR zapisują archiwum Rich Capture w formacie Windows; w przeglądarce Aparatu wybierasz wersję i zapisujesz ją jako zdjęcie.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "living_export",
+  "title": "Living Images — wybór klatki i eksport filmu",
+  "group": "Zapis, lokalizacja i zdjęcia",
+  "values": [
+   {
+    "label": "Wybierz klatkę",
+    "value": "frame"
+   },
+   {
+    "label": "Eksportuj film",
+    "value": "video"
+   }
+  ],
+  "default": "frame",
+  "implementation": "device",
+  "detail": "Miniatura ostatniego zdjęcia otwiera przeglądarkę Living Image: odtwarzanie ruchu, „Zapisz film” (MP4 obok zdjęć) i „Wybierz klatkę” (zapis wybranej klatki jako nowego zdjęcia). Działa też dla plików WP_…_LI.jpg z Windows.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "moment_capture",
+  "title": "Moment Capture — przytrzymanie migawki",
+  "group": "Zapis, lokalizacja i zdjęcia",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "off"
+   },
+   {
+    "label": "Zapis momentu w 4K",
+    "value": "4k"
+   }
+  ],
+  "default": "off",
+  "implementation": "pending",
+  "detail": "Wymaga obsługi rejestracji momentu i wyboru klatki; opcja pozostaje nieaktywna.",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): brak tej opcji w ustawieniach ani na ekranie głównym aplikacji na Lumii 950."
+ },
+ {
+  "id": "video_snapshot",
+  "title": "Zdjęcie podczas nagrywania filmu",
+  "group": "Zapis, lokalizacja i zdjęcia",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "false",
+  "implementation": "pending",
+  "detail": "Wymaga sprawdzonej równoczesnej ścieżki zdjęcie + wideo w tym HAL.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "face_detection",
+  "title": "Wykrywanie twarzy",
+  "group": "Zapis, lokalizacja i zdjęcia",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "false",
+  "implementation": "native",
+  "detail": "",
+  "scope": "both",
+  "native_key": "preference_face_detection",
+  "kind": "boolean"
+ },
+ {
+  "id": "reset",
+  "title": "Przywróć domyślne ustawienia aplikacji",
+  "group": "Zapis, lokalizacja i zdjęcia",
+  "values": [
+   {
+    "label": "Przywróć ustawienia — bez kasowania zdjęć",
+    "value": "reset"
+   }
+  ],
+  "default": "reset",
+  "implementation": "reset",
+  "detail": "",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string"
+ },
+ {
+  "id": "focus_light",
+  "title": "Ostrość — oświetlenie",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Użyj ustawień lampy",
+    "value": "flash"
+   },
+   {
+    "label": "Automatyczny",
+    "value": "auto"
+   },
+   {
+    "label": "Zawsze wyłączone",
+    "value": "off"
+   }
+  ],
+  "default": "flash",
+  "implementation": "vendor",
+  "detail": "Użyj ustawień lampy: dioda świeci przy ostrzeniu w słabym świetle, gdy zdjęcie będzie z lampą. Automatyczny: także bez lampy (dioda gaśnie po ostrzeniu). Zawsze wyłączone: ostrzenie bez diody.",
+  "scope": "rear",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): Użyj ustawień lampy / Automatyczny / Zawsze wyłączone."
+ },
+ {
+  "id": "interval",
+  "title": "Poklatkowe",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "false"
+   },
+   {
+    "label": "Włączone",
+    "value": "true"
+   }
+  ],
+  "default": "false",
+  "implementation": "vendor",
+  "detail": "Po włączeniu samowyzwalacza zdjęcia są robione co okres samowyzwalacza do ponownego naciśnięcia przycisku aparatu (jak w Windows).",
+  "scope": "both",
+  "native_key": null,
+  "kind": "boolean",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): „Poklatkowe — Po włączeniu czasomierza rób zdjęcia do momentu ponownego naciśnięcia przycisku aparatu”, przełącznik."
+ },
+ {
+  "id": "camera_button_hold",
+  "title": "Przytrzymanie przycisku aparatu",
+  "group": "Zdjęcia i tryby Lumii",
+  "values": [
+   {
+    "label": "Wyłączone",
+    "value": "off"
+   },
+   {
+    "label": "Wideo",
+    "value": "video"
+   },
+   {
+    "label": "Seria zdjęć",
+    "value": "burst"
+   }
+  ],
+  "default": "off",
+  "implementation": "vendor",
+  "detail": "Przytrzymanie sprzętowego przycisku aparatu: Wideo nagrywa, dopóki przycisk jest wciśnięty (potem powrót do zdjęć), Seria zdjęć robi serię do puszczenia. Krótkie naciśnięcie robi zdjęcie po puszczeniu przycisku.",
+  "scope": "both",
+  "native_key": null,
+  "kind": "string",
+  "windows": "Windows (Lumia Camera 2017.125.41, zrzuty 20.11.2026): Wideo / Seria zdjęć / Wyłączone."
+ }
+]

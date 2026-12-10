@@ -102,7 +102,8 @@ public class ImageSaver extends Thread {
             HDR, // also covers DRO, if only 1 image in the request
             AVERAGE,
             PANORAMA,
-            X_NIGHT
+            X_NIGHT,
+            WINDOWS_LLF
         }
         final ProcessType process_type; // for type==JPEG
         final boolean force_suffix; // affects filename suffixes for saving jpeg_images: if true, filenames will always be appended with a suffix like _0, even if there's only 1 image in jpeg_images
@@ -1485,6 +1486,13 @@ public class ImageSaver extends Thread {
             nr_bitmap.recycle();
             System.gc();
         }
+        else if( request.process_type == Request.ProcessType.WINDOWS_LLF ) {
+            byte[] reference = request.jpeg_images.get(0);
+            byte[] fused = LumiaWindowsArc.processLowLight(main_activity, request.jpeg_images);
+            if (fused != null)
+                fused = LumiaLivingImage.attach(main_activity, fused, LumiaLivingImage.take(reference), true);
+            success = saveSingleImageNow(request, fused != null ? fused : reference, null, "", true, true, false, false);
+        }
         else if( request.process_type == Request.ProcessType.HDR ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "hdr");
@@ -1496,6 +1504,31 @@ public class ImageSaver extends Thread {
             }
 
             long time_s = System.currentTimeMillis();
+            if( request.jpeg_images.size() == 3 ) {
+                // Lumia: original Windows MultiFrame_HDR on the RAW bracket (falls back to the app's HDR)
+                Long lumia_living = LumiaLivingImage.take(request.jpeg_images.get(0));
+                byte [] windows_hdr = LumiaWindowsArc.processHdr(main_activity, request.jpeg_images);
+                if( windows_hdr != null ) {
+                    // Lumia Rich Capture archive like Windows (.nar): Natural = this HDR result, Original = EV0 frame
+                    try { LumiaRichNar.attach(windows_hdr, LumiaRichNar.build(windows_hdr, LumiaWindowsArc.takeArtistic(windows_hdr), request.jpeg_images.get(1))); }
+                    catch (Exception e) { Log.w(TAG, "RICH_NAR_BUILD " + e); }
+                }
+                byte [] lumia_nar_hdr = windows_hdr != null ? LumiaRichNar.take(windows_hdr) : null;
+                if( windows_hdr != null )
+                    windows_hdr = LumiaLivingImage.attach(main_activity, windows_hdr, lumia_living, true); // Windows Rich (HDR) Living Image
+                if( windows_hdr != null && lumia_nar_hdr != null ) {
+                    // Windows marks a photo with a Rich Capture archive as ItemSubType Lumia.Rich (16/16 photos with
+                    // a .nar, 21.11.2026); a Living Image keeps its own subtype (withSubType leaves it unchanged)
+                    windows_hdr = LumiaOpcPackage.withSubType(windows_hdr, LumiaRichNar.SUBTYPE);
+                    LumiaRichNar.attach(windows_hdr, lumia_nar_hdr); // keyed by the final JPEG array
+                }
+                if( windows_hdr != null ) {
+                    main_activity.savingImage(true);
+                    boolean ok = saveSingleImageNow(request, windows_hdr, null, hdr_suffix, true, true, true, false);
+                    main_activity.savingImage(false);
+                    return ok;
+                }
+            }
             if( request.jpeg_images.size() > 1 ) {
                 // if there's only 1 image, we're in DRO mode, and shouldn't save the base image
                 // note that in earlier Open Camera versions, we used "_EXP" as the suffix. We now use just "_" from 1.42 onwards, so Google
@@ -1874,6 +1907,14 @@ public class ImageSaver extends Thread {
             throw new RuntimeException();
         }
         long time_s = System.currentTimeMillis();
+        byte [] lumia_nar = LumiaRichNar.take(data); // Rich Capture archive of this photo (HDR path), saved after the photo
+        // Lumia: original Windows ARC image of the same capture (background, falls back to this JPEG)
+        Long lumia_living = LumiaLivingImage.take(data);
+        data = LumiaWindowsArc.process(main_activity, data);
+        // Lumia: EXIF ISO rounded to the standard 1/3-stop value like Windows (in place, before the Living Image package)
+        data = LumiaExifIso.apply(data);
+        // Lumia Living Image: the second before the shutter, packaged like the Windows Lumia Camera
+        data = LumiaLivingImage.attach(main_activity, data, lumia_living, LumiaWindowsArc.richCaptureActive);
 
         boolean success = false;
         final MyApplicationInterface applicationInterface = main_activity.getApplicationInterface();
@@ -2061,6 +2102,10 @@ public class ImageSaver extends Thread {
                 }
                 if( MyDebug.LOG )
                     Log.d(TAG, "saveImageNow saved photo");
+                if( lumia_nar != null ) {
+                    String lumia_name = picFile != null ? picFile.getName() : contentValues != null ? contentValues.getAsString(MediaStore.Images.Media.DISPLAY_NAME) : null;
+                    LumiaRichNar.save(main_activity, lumia_name, lumia_nar);
+                }
                 if( MyDebug.LOG ) {
                     Log.d(TAG, "Save single image performance: time after saving photo: " + (System.currentTimeMillis() - time_s));
                 }

@@ -36,6 +36,7 @@ public class Camera2Settings {
     int scene_mode = CameraMetadata.CONTROL_SCENE_MODE_DISABLED;
     int color_effect = CameraMetadata.CONTROL_EFFECT_MODE_OFF;
     int white_balance = CameraMetadata.CONTROL_AWB_MODE_AUTO;
+    CaptureRequest.Key<int[]> lumia_kelvin_key;
     private boolean has_default_color_correction;
     private Integer default_color_correction;
     boolean has_antibanding;
@@ -316,6 +317,19 @@ public class Camera2Settings {
 
             builder.set(CaptureRequest.CONTROL_AWB_MODE, white_balance);
             changed = true;
+        }
+        if( lumia_kelvin_key != null && !camera_controller.isExtensionSession() ) {
+            // The ROM performs the calibrated original Windows conversion
+            // globally. Do not substitute OpenCamera's approximate RGB/CCM.
+            int kelvin = white_balance == CameraMetadata.CONTROL_AWB_MODE_OFF ?
+                Math.max(2000, Math.min(10000, white_balance_temperature)) : 0;
+            builder.set(lumia_kelvin_key, new int[]{kelvin});
+            if( kelvin > 0 ) {
+                builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_FAST);
+                builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, null);
+                builder.set(CaptureRequest.COLOR_CORRECTION_TRANSFORM, null);
+            }
+            return true;
         }
         if( white_balance == CameraMetadata.CONTROL_AWB_MODE_OFF ) {
             if( MyDebug.LOG )

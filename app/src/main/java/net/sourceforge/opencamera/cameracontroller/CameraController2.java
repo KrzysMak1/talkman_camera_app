@@ -1,6 +1,7 @@
 package net.sourceforge.opencamera.cameracontroller;
 
 import net.sourceforge.opencamera.HDRProcessor;
+import net.sourceforge.opencamera.LumiaWindowsArc;
 import net.sourceforge.opencamera.MyDebug;
 
 import java.nio.ByteBuffer;
@@ -55,7 +56,9 @@ import android.media.MediaActionSound;
 import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.HandlerThread;
+import android.os.SystemClock;
 import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
 import android.util.Log;
@@ -204,6 +207,16 @@ public class CameraController2 extends CameraController {
     private AutoFocusCallback autofocus_cb;
     private long autofocus_time_ms = -1; // time we set autofocus_cb to non-null
     private static final long autofocus_timeout_c = 1000; // timeout for calling autofocus_cb (applies for both auto and continuous focus)
+    private static final long lumia_flash_autofocus_timeout_c = 7000;
+    /* Lumia: AF scan run with the flash AE mode removed (see autoFocus); restored by runPrecapture. */
+    private boolean lumia_af_flash_suppressed = false;
+    /** R20 "Ostrość — oświetlenie" (Windows: Use flash settings / Auto / Always off): "flash", "auto" or "off". */
+    public static volatile String lumiaFocusLight = "flash";
+    private boolean lumia_af_torch_only = false;
+    private final boolean lumia_face3a = net.sourceforge.opencamera.LumiaWindowsArc.flag("persist.debug.lumia.face3a");
+    private final net.sourceforge.opencamera.LumiaFaceWeights lumia_face_weights = new net.sourceforge.opencamera.LumiaFaceWeights();
+    private MeteringRectangle lumia_face_region;
+    private long lumia_face_region_time; // LED lit only for the AF scan (focus light "auto", no flash photo)
     private boolean capture_follows_autofocus_hint;
     private boolean ready_for_capture;
     private FaceDetectionListener face_detection_listener;
@@ -214,6 +227,9 @@ public class CameraController2 extends CameraController {
     private ImageReader imageReader;
 
     private BurstType burst_type = BurstType.BURSTTYPE_NONE;
+    private boolean lumia_auto_hdr_capture; // Windows Rich Capture decided HDR for the current still
+    private BurstType lumia_saved_burst_type = BurstType.BURSTTYPE_NONE;
+    private int lumia_saved_expo_n = 3;
     // for BURSTTYPE_EXPO:
     private final static int max_expo_bracketing_n_images = 5; // could be more, but limit to 5 for now
     private int expo_bracketing_n_images = 3;
@@ -241,6 +257,18 @@ public class CameraController2 extends CameraController {
 
     private boolean want_jpeg_r;
     private boolean want_raw;
+    private static final int LUMIA_SESSION_DEFAULT = 0;
+    private static final int LUMIA_SESSION_VIEWFINDER = 1;
+    private static final int LUMIA_SESSION_STILL = 2;
+    private int lumiaSession = LUMIA_SESSION_DEFAULT;
+    private boolean lumiaViewfinderPaused;
+    private boolean lumiaSplitFailed;
+
+    private boolean lumiaSplitSession() {
+        return !lumiaSplitFailed && "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
+                && sessionType == SessionType.SESSIONTYPE_NORMAL
+                && LumiaWindowsArc.flag("persist.debug.lumia.winmodes_stream");
+    }
     //private boolean want_raw = true;
     private int max_raw_images;
     private android.util.Size raw_size;
@@ -291,6 +319,32 @@ public class CameraController2 extends CameraController {
     private long precapture_state_change_time_ms = -1; // time we changed state for precapture modes
     private static final long precapture_start_timeout_c = 2000;
     private static final long precapture_done_timeout_c = 3000;
+    /* Lumia: the AIS AEC runs the pre-flash only after the LED-assisted AF scan
+     * ends (AEC waits on DO_LED_EST_FOR_AF). In a dark room the scan runs at 15 fps
+     * and takes 4-5 s; giving up after 3 s fired the main flash at the ambient
+     * exposure (overexposed photos). Wait for the real end of precapture. */
+    private static final long lumia_precapture_done_timeout_c = 10000;
+    private int lumia_precapture_out_frames = 0;
+    private long lumia_precapture_last_frame = -1;
+    private LumiaPrecapture lumiaPrecapture;
+    private CaptureRequest lumiaPrecaptureStart;
+    private boolean lumiaFreshFlashStill;
+    private boolean lumiaFlashTrace;
+    private boolean lumiaNativeStillFallback;
+    private boolean lumiaLongAf;
+    private volatile boolean lumia_order_fnf;
+    private volatile long lumia_fnf_capture = -1;
+    private boolean lumia_skip_auto_flash;
+    private LumiaWindowsArc.BracketFrame[] lumia_capture_plan;
+
+    private volatile boolean windowsFlashSchedule;
+
+    private boolean guardLumiaFlash() {
+        return "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
+                && !previewIsVideoMode && burst_type == BurstType.BURSTTYPE_NONE
+                && (LumiaWindowsArc.flag("persist.debug.lumia.flash_guard") || windowsFlashSchedule);
+    }
+
 
     private boolean use_fake_precapture; // see CameraController.setUseCamera2FakeFlash() for details - this is the user/application setting, see use_fake_precapture_mode for whether fake precapture is enabled (as we may do this for other purposes, e.g., front screen flash)
     private boolean use_fake_precapture_mode; // true if either use_fake_precapture is true, or we're temporarily using fake precapture mode (e.g., for front screen flash or exposure bracketing)
@@ -307,6 +361,9 @@ public class CameraController2 extends CameraController {
 
     private boolean has_received_frame;
     private boolean capture_result_is_ae_scanning;
+    private CaptureRequest lumia_fnf_request; // Lumia Dynamic Flash no-flash request of the current still, or null
+    private long lumia_ambient_exposure = -1, lumia_ambient_frame = -1; // preview AE before pre-flash
+    private int lumia_ambient_iso = -1;
     private Integer capture_result_ae; // latest ae_state, null if not available
     private boolean is_flash_required; // whether capture_result_ae suggests FLASH_REQUIRED? Or in neither FLASH_REQUIRED nor CONVERGED, this stores the last known result
     private boolean modified_from_camera_settings;
@@ -950,10 +1007,10 @@ public class CameraController2 extends CameraController {
                     // This isn't required, but can give an appearance of better performance to the user, as the thumbnail
                     // animation for a photo having been taken comes from the JPEG.
                     // We don't do this for burst mode, as it would get too complicated trying to enforce an ordering...
-                    pending_raw_image = new RawImage(dngCreator, image);
+                    pending_raw_image = new RawImage(dngCreator, image, capture_result, cameraIdS);
                 }
                 else if( burst_single_request ) {
-                    pending_burst_images_raw.add(new RawImage(dngCreator, image));
+                    pending_burst_images_raw.add(new RawImage(dngCreator, image, capture_result, cameraIdS));
                     if( MyDebug.LOG ) {
                         Log.d(TAG, "pending_burst_images_raw size is now: " + pending_burst_images_raw.size());
                     }
@@ -987,7 +1044,7 @@ public class CameraController2 extends CameraController {
                     picture_cb.onRawBurstPictureTaken(single_burst_complete_images);
                 }
                 else if( !burst_single_request ) {
-                    picture_cb.onRawPictureTaken(new RawImage(dngCreator, image));
+                    picture_cb.onRawPictureTaken(new RawImage(dngCreator, image, capture_result, cameraIdS));
                 }
 
                 synchronized( background_camera_lock ) {
@@ -1055,6 +1112,8 @@ public class CameraController2 extends CameraController {
                     Log.e(TAG, "RAW onImageAvailable: image is null");
                     return;
                 }
+                if( lumiaFnfTakeImage(image) )
+                    return; // Lumia Dynamic Flash: RAW frame without flash, not a picture of its own
                 images.add(image);
             }
             processImage();
@@ -1064,6 +1123,168 @@ public class CameraController2 extends CameraController {
     }
     
     private final Camera2Settings camera_settings = new Camera2Settings(this);
+
+    /* Lumia Dynamic Flash (Windows Nips3A.Bracketing FnF, FlashFrameIndex 1): a RAW-only
+     * request without flash is submitted right before the flash still; its RAW goes to
+     * LumiaWindowsArc and never reaches the picture callbacks. Matched by sensor timestamp. */
+    private final Object lumia_fnf_lock = new Object();
+    private boolean lumia_fnf_pending;
+    private long lumia_fnf_ts = -1;
+    private Image lumia_fnf_image;
+    private CaptureResult lumia_fnf_result;
+
+    private void lumiaFnfResetLocked() {
+        if( lumia_fnf_image != null )
+            lumia_fnf_image.close();
+        lumia_fnf_image = null;
+        lumia_fnf_result = null;
+        lumia_fnf_ts = -1;
+        lumia_fnf_pending = false;
+    }
+
+    /** Hands the no-flash RAW over once both its image and its result arrived. */
+    private void lumiaFnfDeliver() {
+        Image image;
+        CaptureResult result;
+        boolean ordered;
+        synchronized( lumia_fnf_lock ) {
+            if( lumia_fnf_image == null || lumia_fnf_result == null )
+                return;
+            image = lumia_fnf_image;
+            result = lumia_fnf_result;
+            ordered = lumia_order_fnf;
+            if (ordered) lumia_fnf_request = null;
+            lumia_fnf_image = null;
+            lumia_fnf_result = null;
+            lumia_fnf_ts = -1;
+            lumia_fnf_pending = false;
+        }
+        boolean matched = !ordered || image.getTimestamp() == fnfResultTimestamp(result);
+        try {
+            if (matched) {
+                long capture = LumiaWindowsArc.offerRawNoFlash(image, result, cameraIdS,
+                        ordered, ordered || windowsFlashSchedule);
+                if (ordered) lumia_fnf_capture = capture;
+            }
+        }
+        finally {
+            image.close();
+        }
+        if (ordered && !matched) {
+            Log.w(TAG, "FNF_AMBIENT_TIMESTAMP_MISMATCH frame=" + result.getFrameNumber());
+            abortLumiaPrecapture();
+        } else if (ordered) {
+            Log.i(TAG, "FNF_AMBIENT_COMPLETE frame=" + result.getFrameNumber()
+                    + " flash=" + result.get(CaptureResult.FLASH_STATE));
+            runPrecapture();
+        }
+    }
+
+    private long fnfResultTimestamp(CaptureResult result) {
+        Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
+        return timestamp == null ? -1 : timestamp;
+    }
+
+    private boolean queueAmbientBeforePrecapture() {
+        synchronized (background_camera_lock) {
+            if (!hasCaptureSession() || !lumia_order_fnf || !LumiaWindowsArc.fnfActive
+                    || !raw_todo || imageReaderRaw == null || !supports_exposure_time
+                    || camera_settings.has_iso || lumia_ambient_exposure <= 0 || lumia_ambient_iso <= 0
+                    || burst_type != BurstType.BURSTTYPE_NONE || sessionType != SessionType.SESSIONTYPE_NORMAL)
+                return false;
+            try {
+                clearPending();
+                CaptureRequest.Builder ambient = camera.createCaptureRequest(CameraDevice.TEMPLATE_MANUAL);
+                camera_settings.setupBuilder(ambient, true);
+                ambient.addTarget(imageReaderRaw.getSurface());
+                ambient.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF);
+                ambient.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
+                ambient.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE);
+                ambient.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF);
+                ambient.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
+                long et = Math.min(max_exposure_time, Math.max(min_exposure_time, lumia_ambient_exposure));
+                ambient.set(CaptureRequest.SENSOR_EXPOSURE_TIME, et);
+                ambient.set(CaptureRequest.SENSOR_SENSITIVITY, lumia_ambient_iso);
+                ambient.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(et, lumia_ambient_frame));
+                CaptureRequest request = ambient.build();
+                synchronized (lumia_fnf_lock) {
+                    lumiaFnfResetLocked();
+                    lumia_fnf_request = request;
+                    lumia_fnf_pending = true;
+                }
+                captureSession.capture(request, lumiaFnfCallback, handler);
+                handler.postDelayed(() -> failOrderedFnf(request), 4000);
+                Log.i(TAG, "FNF_AMBIENT_REQUEST exposureNs=" + et + " iso=" + lumia_ambient_iso);
+                return true;
+            } catch (CameraAccessException | IllegalStateException e) {
+                synchronized (lumia_fnf_lock) {
+                    lumiaFnfResetLocked();
+                    lumia_fnf_request = null;
+                }
+                Log.w(TAG, "FNF_AMBIENT_SUBMIT_FAILED", e);
+                return false;
+            }
+        }
+    }
+
+    private void failOrderedFnf(CaptureRequest request) {
+        synchronized (lumia_fnf_lock) {
+            if (!lumia_order_fnf || !lumia_fnf_pending || lumia_fnf_request != request) return;
+            lumiaFnfResetLocked();
+            lumia_fnf_request = null;
+        }
+        Log.w(TAG, "FNF_AMBIENT_INCOMPLETE");
+        abortLumiaPrecapture();
+    }
+
+    /** Returns true when this RAW image is the Dynamic Flash frame without flash. */
+    private boolean lumiaFnfTakeImage(Image image) {
+        synchronized( lumia_fnf_lock ) {
+            if( !lumia_fnf_pending || lumia_fnf_image != null
+                    || (lumia_fnf_ts != -1 && image.getTimestamp() != lumia_fnf_ts)
+                    || (!lumia_order_fnf && lumia_fnf_ts == -1) )
+                return false;
+            lumia_fnf_image = image;
+        }
+        final Handler h = handler;
+        if( h != null )
+            h.post(this::lumiaFnfDeliver); // copying the RAW is not done on the UI thread
+        else
+            lumiaFnfDeliver();
+        return true;
+    }
+
+    private final CameraCaptureSession.CaptureCallback lumiaFnfCallback = new CameraCaptureSession.CaptureCallback() {
+        @Override
+        public void onCaptureStarted(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, long timestamp, long frameNumber) {
+            synchronized( lumia_fnf_lock ) {
+                if( lumia_fnf_pending && (!lumia_order_fnf || request == lumia_fnf_request) )
+                    lumia_fnf_ts = timestamp;
+            }
+        }
+
+        @Override
+        public void onCaptureCompleted(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull TotalCaptureResult result) {
+            synchronized( lumia_fnf_lock ) {
+                if( !lumia_fnf_pending || (lumia_order_fnf && request != lumia_fnf_request) )
+                    return;
+                lumia_fnf_result = result;
+            }
+            lumiaFnfDeliver();
+        }
+
+        @Override
+        public void onCaptureFailed(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull CaptureFailure failure) {
+            if (lumia_order_fnf) {
+                failOrderedFnf(request);
+                return;
+            }
+            Log.w(TAG, "Lumia Dynamic Flash: no-flash frame failed, reason " + failure.getReason());
+            synchronized( lumia_fnf_lock ) {
+                lumiaFnfResetLocked();
+            }
+        }
+    };
     private boolean push_repeating_request_when_torch_off = false;
     private CaptureRequest push_repeating_request_when_torch_off_id = null;
     /*private boolean push_set_ae_lock = false;
@@ -1124,6 +1345,7 @@ public class CameraController2 extends CameraController {
             Log.d(TAG, "this: " + this);
         }
 
+        net.sourceforge.opencamera.LumiaControls.noteCamera2Open(cameraId);
         this.camera_features_caches = camera_features_caches;
         this.cameraIdSPhysical = cameraIdSPhysical;
 
@@ -1315,6 +1537,8 @@ public class CameraController2 extends CameraController {
             if( MyDebug.LOG )
                 Log.d(TAG, "about to open camera: " + cameraIdS);
             manager.openCamera(cameraIdS, myStateCallback, handler);
+            if ("talkman".equals(Build.DEVICE) && "0".equals(cameraIdS))
+                LumiaWindowsArc.queryWindowsFlashAsync(enabled -> windowsFlashSchedule = enabled);
             if( MyDebug.LOG )
                 Log.d(TAG, "open camera request complete");
         }
@@ -1451,6 +1675,8 @@ public class CameraController2 extends CameraController {
 
     @Override
     public void release() {
+        LumiaWindowsArc.releaseCapturePlan(this);
+        net.sourceforge.opencamera.LumiaLivingImage.stop();
         if( MyDebug.LOG )
             Log.d(TAG, "release: " + this);
         closeCaptureSession();
@@ -1570,6 +1796,19 @@ public class CameraController2 extends CameraController {
     }
 
     private void closePictureImageReader() {
+        synchronized (background_camera_lock) {
+            if (lumia_capture_plan != null) resetLumiaBracket();
+            if (lumia_order_fnf && lumiaPrecaptureStart != null)
+                LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
+            lumiaPrecapture = null;
+            lumiaPrecaptureStart = null;
+        }
+        synchronized (lumia_fnf_lock) {
+            if (lumia_order_fnf) {
+                lumiaFnfResetLocked();
+                lumia_fnf_request = null;
+            }
+        }
         if( MyDebug.LOG )
             Log.d(TAG, "closePictureImageReader()");
         if( imageReader != null ) {
@@ -2141,6 +2380,10 @@ public class CameraController2 extends CameraController {
         raw_size = null;
         if( capabilities_raw ) {
             android.util.Size [] raw_camera_picture_sizes = configs.getOutputSizes(ImageFormat.RAW_SENSOR);
+            // The stock front RAW10 mode is17.42fps: Android lists it as high resolution.
+            if(raw_camera_picture_sizes==null||raw_camera_picture_sizes.length==0)
+                raw_camera_picture_sizes=configs.getHighResolutionOutputSizes(ImageFormat.RAW_SENSOR);
+
             if( raw_camera_picture_sizes == null ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "RAW not supported, failed to get RAW_SENSOR sizes");
@@ -2577,6 +2820,14 @@ public class CameraController2 extends CameraController {
                 }
             }
         }
+        for( CaptureRequest.Key<?> key : characteristics.getAvailableCaptureRequestKeys() ) {
+            if( "org.lineageos.lumia.camera.kelvin".equals(key.getName()) ) {
+                camera_settings.lumia_kelvin_key = new CaptureRequest.Key<>(key.getName(), int[].class);
+                camera_features.supports_white_balance_temperature = true;
+                camera_features.min_temperature = 2300;
+                camera_features.max_temperature = 7500;
+            }
+        }
         supports_white_balance_temperature = camera_features.supports_white_balance_temperature;
 
         // see note above
@@ -2632,6 +2883,8 @@ public class CameraController2 extends CameraController {
         camera_features.min_exposure = exposure_range.getLower();
         camera_features.max_exposure = exposure_range.getUpper();
         camera_features.exposure_step = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP).floatValue();
+        net.sourceforge.opencamera.LumiaWindowsArc.aeStepSixths = camera_features.exposure_step * 6f; // R09: EV to Windows ARC
+        net.sourceforge.opencamera.LumiaWindowsArc.activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE); // R17 zoom of ARC stills
 
         camera_features.can_disable_shutter_sound = true;
 
@@ -3293,8 +3546,8 @@ public class CameraController2 extends CameraController {
             return false;
         }
         try {
-            temperature = Math.max(temperature, min_white_balance_temperature_c);
-            temperature = Math.min(temperature, max_white_balance_temperature_c);
+            temperature = Math.max(temperature, camera_settings.lumia_kelvin_key != null ? 2300 : min_white_balance_temperature_c);
+            temperature = Math.min(temperature, camera_settings.lumia_kelvin_key != null ? 7500 : max_white_balance_temperature_c);
             camera_settings.white_balance_temperature = temperature;
             if( camera_settings.setWhiteBalance(previewBuilder) ) {
                 setRepeatingRequest();
@@ -3965,6 +4218,15 @@ public class CameraController2 extends CameraController {
         this.dummy_capture_hack = dummy_capture_hack;
     }
 
+    /* Lumia: the front sensor (Ducati) ignores an exposure write in the frame after a
+     * write, so in a captureBurst() every second bracket frame keeps the previous exposure
+     * while its metadata reports the new one (measured: RAW signal of the 66 ms frame equal
+     * to the 44 ms frame). Frame-by-frame bracket capture is consistent; use it for the front camera. */
+    private boolean lumiaFastBurst() {
+        return (use_expo_fast_burst || (lumia_capture_plan != null && LumiaWindowsArc.lowLightFrames != null))
+                && !("talkman".equals(Build.DEVICE) && "1".equals(cameraIdS));
+    }
+
     @Override
     public void setUseExpoFastBurst(boolean use_expo_fast_burst) {
         if( MyDebug.LOG )
@@ -4185,10 +4447,38 @@ public class CameraController2 extends CameraController {
             // need to set picture_cb to null before calling onCompleted, as that may reenter CameraController to take another photo (if in auto-repeat burst mode) - see testTakePhotoRepeat()
             PictureCallback cb = picture_cb;
             picture_cb = null;
+            synchronized( background_camera_lock ) {
+                resetLumiaBracket();
+            }
+            final CameraCaptureSession finishedSession = captureSession;
             cb.onCompleted();
+            if (lumiaSession == LUMIA_SESSION_STILL) {
+                new Handler(Looper.getMainLooper()).post(() -> restoreLumiaViewfinder(finishedSession));
+            }
             synchronized( background_camera_lock ) {
                 if( burst_type == BurstType.BURSTTYPE_FOCUS )
                     focus_bracketing_in_progress = false;
+            }
+        }
+    }
+
+    private void restoreLumiaViewfinder(CameraCaptureSession finishedSession) {
+        synchronized (background_camera_lock) {
+            if (camera == null || app_is_paused || lumiaViewfinderPaused
+                    || lumiaSession != LUMIA_SESSION_STILL || captureSession != finishedSession
+                    || picture_cb != null || !lumiaSplitSession())
+                return;
+        }
+        try {
+            createCaptureSession(true, null, null, null, false, LUMIA_SESSION_VIEWFINDER, true);
+        } catch (CameraControllerException first) {
+            lumiaSplitFailed = true;
+            Log.w(TAG, "WINMODES_SESSION_FALLBACK preview", first);
+            try {
+                createCaptureSession(true, null, null, null, false, LUMIA_SESSION_DEFAULT, true);
+            } catch (CameraControllerException second) {
+                Log.w(TAG, "WINMODES_SESSION_FALLBACK full", second);
+                preview_error_cb.onError();
             }
         }
     }
@@ -5283,6 +5573,16 @@ public class CameraController2 extends CameraController {
     }
 
     private void createCaptureSession(boolean wait_until_started, Runnable runnable, Runnable on_failed, final MediaRecorder video_recorder, boolean want_photo_video_recording) throws CameraControllerException {
+        int target = video_recorder == null && lumiaSplitSession() ?
+                LUMIA_SESSION_VIEWFINDER : LUMIA_SESSION_DEFAULT;
+        createCaptureSession(wait_until_started, runnable, on_failed, video_recorder,
+                want_photo_video_recording, target, false);
+    }
+
+    private void createCaptureSession(boolean wait_until_started, Runnable runnable,
+                                      Runnable on_failed, MediaRecorder video_recorder,
+                                      boolean want_photo_video_recording, int target,
+                                      boolean reuseOutputs) throws CameraControllerException {
         if( MyDebug.LOG )
             Log.d(TAG, "create capture session");
         
@@ -5340,7 +5640,10 @@ public class CameraController2 extends CameraController {
         }
 
         try {
-            if( video_recorder != null ) {
+            if (reuseOutputs) {
+                // Both sessions reuse their Surface and readers. A saved DNG may
+                // still own an Image from the RAW reader when the still ends.
+            } else if( video_recorder != null ) {
                 if( supports_photo_video_recording && !want_video_high_speed && want_photo_video_recording ) {
                     createPictureImageReader();
                 }
@@ -5352,7 +5655,7 @@ public class CameraController2 extends CameraController {
                 // in some cases need to recreate picture imageReader and the texture default buffer size (e.g., see test testTakePhotoPreviewPaused())
                 createPictureImageReader();
             }
-            if( texture != null ) {
+            if( !reuseOutputs && texture != null ) {
                 // need to set the texture size
                 if( MyDebug.LOG )
                     Log.d(TAG, "set size of preview texture: " + preview_width + " x " + preview_height);
@@ -5369,7 +5672,13 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "remove old target: " + surface_texture);
                         previewBuilder.removeTarget(surface_texture);
                     }
-                    this.surface_texture = new Surface(texture);
+                    // Lumia Living Images: photo sessions draw the viewfinder through a GL relay that
+                    // also feeds the encoder; the camera stream itself stays a plain preview stream
+                    Surface lumia_relay = video_recorder == null && sessionType == SessionType.SESSIONTYPE_NORMAL ?
+                            net.sourceforge.opencamera.LumiaLivingImage.start(texture, preview_width, preview_height) : null;
+                    if( lumia_relay == null )
+                        net.sourceforge.opencamera.LumiaLivingImage.stop();
+                    this.surface_texture = lumia_relay != null ? lumia_relay : new Surface(texture);
                     if( MyDebug.LOG )
                         Log.d(TAG, "created new target: " + surface_texture);
                 }
@@ -5449,6 +5758,12 @@ public class CameraController2 extends CameraController {
                         }
                         captureSession = session;
                         extensionSession = eSession;
+                        lumiaSession = target;
+                        lumiaViewfinderPaused = false;
+                        if (target != LUMIA_SESSION_DEFAULT)
+                            Log.i(TAG, "WINMODES_SESSION role="
+                                    + (target == LUMIA_SESSION_VIEWFINDER ? "preview" : "still")
+                                    + " raw=" + (target == LUMIA_SESSION_STILL && imageReaderRaw != null));
                         previewBuilder.addTarget(surface_texture);
                         if( video_recorder != null ) {
                             if( MyDebug.LOG ) {
@@ -5569,6 +5884,9 @@ public class CameraController2 extends CameraController {
                 else if( want_video_high_speed ) {
                     // future proofing - at the time of writing want_video_high_speed is only set when recording video,
                     // but if ever this is changed, can only support the preview_surface as a target
+                    surfaces = Collections.singletonList(preview_surface);
+                }
+                else if (target == LUMIA_SESSION_VIEWFINDER) {
                     surfaces = Collections.singletonList(preview_surface);
                 }
                 else if( imageReaderRaw != null ) {
@@ -5862,6 +6180,7 @@ public class CameraController2 extends CameraController {
             if( hasCaptureSession() ) {
                 try {
                     setRepeatingRequest();
+                    lumiaViewfinderPaused = false;
                 }
                 catch(CameraAccessException e) {
                     MyDebug.logStackTrace(TAG, "failed to start preview", e);
@@ -5893,6 +6212,7 @@ public class CameraController2 extends CameraController {
 
     public void stopPreview(boolean close_capture_session) {
         synchronized( background_camera_lock ) {
+            lumiaViewfinderPaused = true;
             if( !hasCaptureSession() ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "no camera or capture session");
@@ -6017,6 +6337,8 @@ public class CameraController2 extends CameraController {
         }
         AutoFocusCallback push_autofocus_cb = null;
         synchronized( background_camera_lock ) {
+            lumiaLongAf = "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
+                    && net.sourceforge.opencamera.LumiaWindowsArc.flag("persist.debug.lumia.af_wait");
             fake_precapture_torch_focus_performed = false;
             if( !hasCaptureSession() ) {
                 if( MyDebug.LOG )
@@ -6128,6 +6450,41 @@ public class CameraController2 extends CameraController {
                     }
                 }
 
+                /* Lumia: with a flash AE mode the native AIS AEC turns the AF trigger into an
+                 * LED-assisted scan; after it the AEC keeps PRECAPTURE and drops the precapture
+                 * trigger, so the pre-flash never runs and the flash photo uses the ambient
+                 * exposure. Run the AF scan with plain AE; runPrecapture restores the flash mode. */
+                if( !use_fake_precapture_mode && !camera_settings.has_iso && sessionType == SessionType.SESSIONTYPE_NORMAL ) {
+                    String fv = camera_settings.flash_value;
+                    boolean will_flash = fv.equals("flash_on") || fv.equals("flash_red_eye") || (fv.equals("flash_auto") && is_flash_required);
+                    String focus_light = lumiaFocusLight;
+                    boolean low_light = is_flash_required || (capture_result_has_iso && capture_result_iso >= 400);
+                    if( !will_flash && "auto".equals(focus_light) && low_light && fv.equals("flash_off")
+                            && Boolean.TRUE.equals(characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)) ) {
+                        // R20 focus light "Automatyczny": LED for the AF scan in low light even without flash;
+                        // turned off again when AF completes (no precapture follows)
+                        afBuilder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON);
+                        afBuilder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH);
+                        lumia_af_torch_only = true;
+                        Log.i(TAG, "Lumia focus light auto: LED focus assist without flash (ISO " + (capture_result_has_iso ? capture_result_iso : -1) + ")");
+                        setRepeatingRequest(afBuilder.build());
+                        try { Thread.sleep(200); } catch(InterruptedException e) { MyDebug.logStackTrace(TAG, "InterruptedException from sleep", e); }
+                    }
+                    if( will_flash ) {
+                        // Windows Lumia Camera lights the LED as focus assist in low light: here the
+                        // app drives it as a torch for the AF scan (AE sees it; the pre-flash follows).
+                        // Focus light "Zawsze wyłączone" (R20): the scan runs without the LED.
+                        boolean assist = !"off".equals(focus_light) && low_light;
+                        afBuilder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON);
+                        afBuilder.set(CaptureRequest.FLASH_MODE, assist ? CameraMetadata.FLASH_MODE_TORCH : CameraMetadata.FLASH_MODE_OFF);
+                        lumia_af_flash_suppressed = true;
+                        Log.i(TAG, "Lumia flash: AF scan " + (assist ? "with LED focus assist" : "without LED") + " (" + fv + ", ISO " + (capture_result_has_iso ? capture_result_iso : -1) + ")");
+                        if( assist ) {
+                            setRepeatingRequest(afBuilder.build());
+                            try { Thread.sleep(200); } catch(InterruptedException e) { MyDebug.logStackTrace(TAG, "InterruptedException from sleep", e); }
+                        }
+                    }
+                }
                 // Camera2Basic sets a trigger with capture
                 // Google Camera sets to idle with a repeating request, then sets af trigger to start with a capture
                 afBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE);
@@ -6207,6 +6564,12 @@ public class CameraController2 extends CameraController {
             this.capture_follows_autofocus_hint = false;
             state = STATE_NORMAL;
             precapture_state_change_time_ms = -1;
+            if( lumia_af_torch_only || lumia_af_flash_suppressed ) {
+                // R20: cancelled AF must not leave the focus light on
+                lumia_af_torch_only = false;
+                lumia_af_flash_suppressed = false;
+                camera_settings.setupBuilder(previewBuilder, false);
+            }
             try {
                 setRepeatingRequest();
             }
@@ -6271,6 +6634,28 @@ public class CameraController2 extends CameraController {
         setRepeatingRequest();
     }
 
+    private void resetLumiaBracket() {
+        if (lumia_auto_hdr_capture) {
+            lumia_auto_hdr_capture = false;
+            burst_type = lumia_saved_burst_type;
+            expo_bracketing_n_images = lumia_saved_expo_n;
+            LumiaWindowsArc.autoHdrCapture = false;
+            LumiaWindowsArc.lowLightFrames = null;
+            lumia_capture_plan = null;
+        }
+    }
+
+    private boolean fitsLumiaPlan(LumiaWindowsArc.CapturePlan plan) {
+        Range<Integer> isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+        if (!supports_exposure_time || isoRange == null) return false;
+        for (LumiaWindowsArc.BracketFrame frame : plan.frames) {
+            int iso = plan.mode == 9 ? LumiaWindowsArc.llfRawIso(frame.iso) : frame.iso;
+            if (!isoRange.contains(iso) || frame.exposureNs < min_exposure_time || frame.exposureNs > max_exposure_time)
+                return false;
+        }
+        return true;
+    }
+
     private void takePictureAfterPrecapture() {
         if( MyDebug.LOG )
             Log.d(TAG, "takePictureAfterPrecapture");
@@ -6279,6 +6664,38 @@ public class CameraController2 extends CameraController {
             debug_time = System.currentTimeMillis();
         }
 
+        boolean talkman = "talkman".equals(Build.DEVICE);
+        boolean selector = talkman && LumiaWindowsArc.hdrSelector();
+        boolean llf = talkman && "0".equals(cameraIdS) && LumiaWindowsArc.lowLightFusion();
+        boolean allowAuto = (selector || llf) && lumia_skip_auto_flash && !use_fake_precapture_mode;
+        if( !previewIsVideoMode && burst_type == BurstType.BURSTTYPE_NONE && LumiaWindowsArc.richCaptureActive &&
+                imageReaderRaw != null && raw_todo && sessionType == SessionType.SESSIONTYPE_NORMAL && !camera_settings.has_iso &&
+                !(use_fake_precapture_mode && fake_precapture_torch_performed)
+                && (camera_settings.flash_value.equals("flash_off") || allowAuto) ) {
+            LumiaWindowsArc.CapturePlan selected = null;
+            if (selector || llf) {
+                selected = LumiaWindowsArc.capturePlan(this, "1".equals(cameraIdS) ? 1 : 0, 0);
+                if (selected != null && (!(selected.mode == 9 ? llf : selector) || !fitsLumiaPlan(selected)))
+                    selected = null;
+            }
+            LumiaWindowsArc.BracketFrame[] plan = selected != null ? selected.frames
+                    : selector || allowAuto ? null : LumiaWindowsArc.autoHdrPlan(cameraIdS);
+            if (plan != null) {
+                boolean lowLight = selected != null && selected.mode == 9;
+                synchronized( background_camera_lock ) {
+                    if (!hasCaptureSession()) return;
+                    lumia_saved_burst_type = burst_type;
+                    lumia_saved_expo_n = expo_bracketing_n_images;
+                    burst_type = BurstType.BURSTTYPE_EXPO;
+                    expo_bracketing_n_images = plan.length;
+                    lumia_auto_hdr_capture = true;
+                    LumiaWindowsArc.autoHdrCapture = !lowLight;
+                    if (selected != null) lumia_capture_plan = plan;
+                    else LumiaWindowsArc.pendingAutoPlan = plan;
+                    if (lowLight) LumiaWindowsArc.lowLightFrames = plan;
+                }
+            }
+        }
         if( !previewIsVideoMode ) {
             // special burst modes not supported for photo snapshots when recording video
             if( burst_type == BurstType.BURSTTYPE_EXPO || burst_type == BurstType.BURSTTYPE_FOCUS ) {
@@ -6341,7 +6758,7 @@ public class CameraController2 extends CameraController {
                     // unclear why we wouldn't want to request ZSL
                     // this is also required to enable HDR+ on Google Pixel devices when using Camera2: https://opensource.google.com/projects/pixelvisualcorecamera
                     // but don't set for extension sessions (in theory it should be ignored, but just in case)
-                    stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, true);
+                    stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, !lumiaFreshFlashStill);
                     if( MyDebug.LOG ) {
                         Boolean zsl = stillBuilder.get(CaptureRequest.CONTROL_ENABLE_ZSL);
                         Log.d(TAG, "CONTROL_ENABLE_ZSL: " + (zsl==null ? "null" : zsl));
@@ -6352,6 +6769,31 @@ public class CameraController2 extends CameraController {
                 stillBuilder.addTarget(imageReader.getSurface());
                 if( imageReaderRaw != null )
                     stillBuilder.addTarget(imageReaderRaw.getSurface());
+
+                lumia_fnf_request = null;
+                if( !lumia_order_fnf && net.sourceforge.opencamera.LumiaWindowsArc.fnfActive && !previewIsVideoMode && imageReaderRaw != null && raw_todo &&
+                        sessionType != SessionType.SESSIONTYPE_EXTENSION && !camera_settings.has_iso &&
+                        !(use_fake_precapture_mode && fake_precapture_torch_performed) &&
+                        ( camera_settings.flash_value.equals("flash_on") || ( camera_settings.flash_value.equals("flash_auto") && is_flash_required ) ) ) {
+                    // Windows FnF reference frame: flash off at the ambient AE of the preview
+                    // before pre-flash (DynamicGainRatio: the reference keeps its own gain),
+                    // RAW only
+                    boolean ambient = lumia_ambient_exposure > 0 && lumia_ambient_iso > 0 && supports_exposure_time;
+                    CaptureRequest.Builder nf = camera.createCaptureRequest(ambient ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
+                    camera_settings.setupBuilder(nf, true);
+                    nf.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF);
+                    if( ambient ) {
+                        nf.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF);
+                        nf.set(CaptureRequest.SENSOR_EXPOSURE_TIME, Math.min(max_exposure_time, Math.max(min_exposure_time, lumia_ambient_exposure)));
+                        nf.set(CaptureRequest.SENSOR_SENSITIVITY, lumia_ambient_iso);
+                        nf.set(CaptureRequest.SENSOR_FRAME_DURATION, lumia_ambient_frame > 0 ? Math.max(lumia_ambient_frame, lumia_ambient_exposure) : Math.max(1000000000L/30, lumia_ambient_exposure));
+                    }
+                    else
+                        nf.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON);
+                    Log.i(TAG, "Lumia Dynamic Flash: reference exposure " + (ambient ? lumia_ambient_exposure + "ns ISO " + lumia_ambient_iso : "auto"));
+                    nf.addTarget(imageReaderRaw.getSurface());
+                    lumia_fnf_request = nf.build();
+                }
 
                 n_burst = 1;
                 n_burst_taken = 0;
@@ -6436,6 +6878,7 @@ public class CameraController2 extends CameraController {
                             PostCapture post_capture = new PostCapture() {
                                 @Override
                                 public void call() throws CameraAccessException {
+                                    net.sourceforge.opencamera.LumiaLivingImage.markShutter();
                                     captureSession.capture(capture, previewCaptureCallback, handler);
                                 }
                             };
@@ -6443,7 +6886,21 @@ public class CameraController2 extends CameraController {
                             adjustPreviewToStill(capture, post_capture);
                         }
                         else {
+                            /* Lumia: the AIS AEC arms the strobe as precapture completes, so it fires on
+                             * the very next frame - that frame must be the flash still. The no-flash RAW
+                             * reference goes right after it (it was taken before and got the flash). */
+                            if( lumia_fnf_request != null ) {
+                                synchronized( lumia_fnf_lock ) {
+                                    lumiaFnfResetLocked();
+                                    lumia_fnf_pending = true;
+                                }
+                            }
+                            net.sourceforge.opencamera.LumiaLivingImage.markShutter();
                             captureSession.capture(capture, previewCaptureCallback, handler);
+                            if( lumia_fnf_request != null ) {
+                                captureSession.capture(lumia_fnf_request, lumiaFnfCallback, handler);
+                                Log.i(TAG, "Lumia Dynamic Flash: no-flash reference frame requested");
+                            }
                         }
                         //captureSession.capture(stillBuilder.build(), new CameraCaptureSession.CaptureCallback() {
                         //}, handler);
@@ -6454,6 +6911,7 @@ public class CameraController2 extends CameraController {
                     MyDebug.logStackTrace(TAG, "failed to take picture", e);
                     //noinspection UnusedAssignment
                     ok = false;
+                    if (lumia_order_fnf) LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
                     jpeg_todo = false;
                     raw_todo = false;
                     picture_cb = null;
@@ -6463,6 +6921,7 @@ public class CameraController2 extends CameraController {
                     MyDebug.logStackTrace(TAG, "captureSession already closed!", e);
                     //noinspection UnusedAssignment
                     ok = false;
+                    if (lumia_order_fnf) LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
                     jpeg_todo = false;
                     raw_todo = false;
                     picture_cb = null;
@@ -6537,6 +6996,15 @@ public class CameraController2 extends CameraController {
             focus_distances.add(distance);
         }
         return focus_distances;
+    }
+
+    /** Lumia: one frame of the Windows HDR bracket (exposure and ISO from the Windows 3A). */
+    private void lumiaPlanFrame(CaptureRequest.Builder b, net.sourceforge.opencamera.LumiaWindowsArc.BracketFrame f, Range<Integer> iso_range) {
+        long et = Math.max(min_exposure_time, Math.min(max_exposure_time, f.exposureNs));
+        b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, et);
+        b.set(CaptureRequest.SENSOR_SENSITIVITY, Math.max(iso_range.getLower(), Math.min(iso_range.getUpper(), f.iso)));
+        Long fd = b.get(CaptureRequest.SENSOR_FRAME_DURATION);
+        if( fd == null || fd < et ) b.set(CaptureRequest.SENSOR_FRAME_DURATION, et);
     }
 
     private void takePictureBurstBracketing() {
@@ -6653,7 +7121,7 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "Max exposure time: " + max_exposure_time);
                 }
 
-                if( dummy_capture_hack && use_expo_fast_burst ) {
+                if( dummy_capture_hack && lumiaFastBurst() && LumiaWindowsArc.lowLightFrames == null ) {
                     if( MyDebug.LOG )
                         Log.d(TAG, "add dummy capture");
                     // dummy_capture_hack only supported for use_expo_fast_burst==true -
@@ -6668,11 +7136,47 @@ public class CameraController2 extends CameraController {
                         onRawImageAvailableListener.skip_next_image = true;
                 }
 
+                if (LumiaWindowsArc.lowLightFrames != null && lumia_capture_plan != null) {
+                    stillBuilder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                        stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
+                    Log.i(TAG, "LLF_REQUEST frames=" + java.util.Arrays.toString(lumia_capture_plan)
+                            + " rawIsoLimit=400");
+                    for (int i = 0; i < lumia_capture_plan.length; i++) {
+                        LumiaWindowsArc.BracketFrame f = lumia_capture_plan[i];
+                        stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, f.exposureNs);
+                        stillBuilder.set(CaptureRequest.SENSOR_SENSITIVITY, LumiaWindowsArc.llfRawIso(f.iso));
+                        stillBuilder.set(CaptureRequest.SENSOR_FRAME_DURATION,
+                                Math.max(f.exposureNs, capture_result_has_frame_duration ? capture_result_frame_duration : 1000000000L/30));
+                        stillBuilder.setTag(new RequestTagObject(i == lumia_capture_plan.length - 1
+                                ? RequestTagType.CAPTURE : RequestTagType.CAPTURE_BURST_IN_PROGRESS));
+                        requests.add(stillBuilder.build());
+                    }
+                } else {
+                // Lumia: Windows HDR bracket shifts (factory Nips3A.Bracketing.Hdr) for 3 images
+                final boolean lumia_hdr = n_half_images == 1 && (net.sourceforge.opencamera.LumiaWindowsArc.hdrActive || lumia_auto_hdr_capture);
+                // Windows Nips3A HDR bracket of this scene (reference, darker, lighter): exact exposure and ISO per frame
+                LumiaWindowsArc.BracketFrame[] strictPlan = lumia_capture_plan;
+                boolean strict = "talkman".equals(Build.DEVICE) && LumiaWindowsArc.hdrSelector();
+                if (lumia_hdr && strict && !lumia_auto_hdr_capture && !camera_settings.has_iso
+                        && camera_settings.flash_value.equals("flash_off")) {
+                    LumiaWindowsArc.CapturePlan forced = LumiaWindowsArc.capturePlan(this, "1".equals(cameraIdS) ? 1 : 0, 3);
+                    if (forced != null && fitsLumiaPlan(forced)) strictPlan = forced.frames;
+                }
+                if (strictPlan != null) {
+                    Log.i(TAG, "HDR_REQUEST frames=" + java.util.Arrays.toString(strictPlan));
+                    stillBuilder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                        stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
+                }
+                final LumiaWindowsArc.BracketFrame[] lumia_plan = strict ? strictPlan
+                        : lumia_hdr && supports_exposure_time && iso_range != null
+                        ? (lumia_auto_hdr_capture ? LumiaWindowsArc.takeAutoPlan() : LumiaWindowsArc.hdrPlan(cameraIdS)) : null;
                 // darker images
                 for(int i=0;i<n_half_images;i++) {
                     long exposure_time = base_exposure_time;
                     if( supports_exposure_time ) {
-                        double this_scale = scale;
+                        double this_scale = lumia_hdr ? Math.pow(2.0, net.sourceforge.opencamera.LumiaWindowsArc.HDR_DARK_STOPS) : scale;
                         for(int j=i;j<n_half_images-1;j++)
                             this_scale *= scale;
                         // warning "Possibly lossy implicit cast in compound assignment" suppressed:
@@ -6688,7 +7192,8 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "    this_scale: " + this_scale);
                             Log.d(TAG, "    exposure_time: " + exposure_time);
                         }
-                        stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure_time);
+                        if( lumia_plan != null ) lumiaPlanFrame(stillBuilder, lumia_plan[1], iso_range);
+                        else stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure_time);
                         stillBuilder.setTag(new RequestTagObject(RequestTagType.CAPTURE_BURST_IN_PROGRESS));
                         requests.add( stillBuilder.build() );
                     }
@@ -6697,7 +7202,8 @@ public class CameraController2 extends CameraController {
                 // base image
                 if( MyDebug.LOG )
                     Log.d(TAG, "add burst request for base image");
-                stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, base_exposure_time);
+                if( lumia_plan != null ) lumiaPlanFrame(stillBuilder, lumia_plan[0], iso_range);
+                else stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, base_exposure_time);
                 stillBuilder.setTag(new RequestTagObject(RequestTagType.CAPTURE_BURST_IN_PROGRESS));
                 requests.add( stillBuilder.build() );
 
@@ -6705,7 +7211,7 @@ public class CameraController2 extends CameraController {
                 for(int i=0;i<n_half_images;i++) {
                     long exposure_time = base_exposure_time;
                     if( supports_exposure_time ) {
-                        double this_scale = scale;
+                        double this_scale = lumia_hdr ? Math.pow(2.0, net.sourceforge.opencamera.LumiaWindowsArc.HDR_LIGHT_STOPS) : scale;
                         for(int j=0;j<i;j++)
                             this_scale *= scale;
                         // warning "Possibly lossy implicit cast in compound assignment" suppressed:
@@ -6721,7 +7227,8 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "    this_scale: " + this_scale);
                             Log.d(TAG, "    exposure_time: " + exposure_time);
                         }
-                        stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure_time);
+                        if( lumia_plan != null ) lumiaPlanFrame(stillBuilder, lumia_plan[2], iso_range);
+                        else stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure_time);
                         if( i == n_half_images - 1 ) {
                             // RequestTagType.CAPTURE should only be set for the last request, otherwise we'll may do things like turning
                             // off torch (for fake flash) before all images are received
@@ -6738,6 +7245,7 @@ public class CameraController2 extends CameraController {
                     }
                 }
 
+                }
                 burst_single_request = true;
                 }
                 else {
@@ -6826,6 +7334,7 @@ public class CameraController2 extends CameraController {
             catch(CameraAccessException e) {
                 MyDebug.logStackTrace(TAG, "failed to take picture expo burst", e);
                 ok = false;
+                if (lumia_capture_plan != null) resetLumiaBracket();
                 jpeg_todo = false;
                 raw_todo = false;
                 picture_cb = null;
@@ -6834,6 +7343,7 @@ public class CameraController2 extends CameraController {
             catch(IllegalStateException e) {
                 MyDebug.logStackTrace(TAG, "captureSession already closed!", e);
                 ok = false;
+                if (lumia_capture_plan != null) resetLumiaBracket();
                 jpeg_todo = false;
                 raw_todo = false;
                 picture_cb = null;
@@ -6858,9 +7368,10 @@ public class CameraController2 extends CameraController {
                 try {
                     modified_from_camera_settings = true;
                     //setRepeatingRequest(requests.get(0));
-                    if( use_expo_fast_burst && burst_type == BurstType.BURSTTYPE_EXPO ) { // always use slow burst for focus bracketing
+                    if( lumiaFastBurst() && burst_type == BurstType.BURSTTYPE_EXPO ) { // always use slow burst for focus bracketing
                         if( MyDebug.LOG )
                             Log.d(TAG, "using fast burst");
+                        net.sourceforge.opencamera.LumiaLivingImage.markShutter();
                         int sequenceId = captureSession.captureBurst(requests, previewCaptureCallback, handler);
                         if( MyDebug.LOG )
                             Log.d(TAG, "sequenceId: " + sequenceId);
@@ -6870,6 +7381,7 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "using slow burst");
                         slow_burst_capture_requests = requests;
                         slow_burst_start_ms = System.currentTimeMillis();
+                        net.sourceforge.opencamera.LumiaLivingImage.markShutter(); // frame-by-frame bracket starts now
                         if( burst_type == BurstType.BURSTTYPE_EXPO ) {
                             // Set preview to match - some devices (e.g. Samsung Galaxy) don't produce photos with correct exposure if
                             // the exposure is set to a different value than the preview.
@@ -6890,6 +7402,7 @@ public class CameraController2 extends CameraController {
                             }
                             catch(CameraAccessException e) {
                                 MyDebug.logStackTrace(TAG, "failed to take set exposure for next expo bracketing burst", e);
+                                if (lumia_capture_plan != null) resetLumiaBracket();
                                 jpeg_todo = false;
                                 raw_todo = false;
                                 picture_cb = null;
@@ -6911,6 +7424,7 @@ public class CameraController2 extends CameraController {
                     MyDebug.logStackTrace(TAG, "failed to take picture expo burst", e);
                     //noinspection UnusedAssignment
                     ok = false;
+                    if (lumia_capture_plan != null) resetLumiaBracket();
                     jpeg_todo = false;
                     raw_todo = false;
                     picture_cb = null;
@@ -6920,6 +7434,7 @@ public class CameraController2 extends CameraController {
                     MyDebug.logStackTrace(TAG, "captureSession already closed!", e);
                     //noinspection UnusedAssignment
                     ok = false;
+                    if (lumia_capture_plan != null) resetLumiaBracket();
                     jpeg_todo = false;
                     raw_todo = false;
                     picture_cb = null;
@@ -6992,6 +7507,7 @@ public class CameraController2 extends CameraController {
             requests.add(last_request);
             if( MyDebug.LOG )
                 Log.d(TAG, "captureBurst");
+            net.sourceforge.opencamera.LumiaLivingImage.markShutter();
             int sequenceId = captureSession.captureBurst(requests, previewCaptureCallback, handler);
             if( MyDebug.LOG )
                 Log.d(TAG, "sequenceId: " + sequenceId);
@@ -7147,6 +7663,7 @@ public class CameraController2 extends CameraController {
             catch(CameraAccessException e) {
                 MyDebug.logStackTrace(TAG, "failed to take picture burst", e);
                 ok = false;
+                if (lumia_capture_plan != null) resetLumiaBracket();
                 jpeg_todo = false;
                 raw_todo = false;
                 picture_cb = null;
@@ -7198,6 +7715,7 @@ public class CameraController2 extends CameraController {
                     MyDebug.logStackTrace(TAG, "failed to take picture burst", e);
                     //noinspection UnusedAssignment
                     ok = false;
+                    if (lumia_capture_plan != null) resetLumiaBracket();
                     jpeg_todo = false;
                     raw_todo = false;
                     picture_cb = null;
@@ -7212,9 +7730,93 @@ public class CameraController2 extends CameraController {
         }
     }
 
+    private void abortLumiaPrecapture() {
+        abortLumiaPrecapture(null);
+    }
+
+    private void abortLumiaPrecapture(CaptureRequest expectedStart) {
+        ErrorCallback error;
+        synchronized (background_camera_lock) {
+            if (expectedStart != null && expectedStart != lumiaPrecaptureStart) return;
+            if (lumia_order_fnf) LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
+            lumiaPrecapture = null;
+            lumiaPrecaptureStart = null;
+            state = STATE_NORMAL;
+            precapture_state_change_time_ms = -1;
+            count_precapture_timeout++;
+            jpeg_todo = false;
+            raw_todo = false;
+            picture_cb = null;
+            error = take_picture_error_cb;
+            take_picture_error_cb = null;
+            if (hasCaptureSession() && previewBuilder != null) {
+                previewBuilder.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,
+                        CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_CANCEL);
+                try {
+                    capture();
+                } catch (CameraAccessException | IllegalStateException e) {
+                    Log.w(TAG, "Lumia flash: CANCEL failed", e);
+                } finally {
+                    previewBuilder.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,
+                            CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
+                }
+                try {
+                    setRepeatingRequest();
+                } catch (CameraAccessException | IllegalStateException e) {
+                    Log.w(TAG, "Lumia flash: preview restore failed", e);
+                }
+            }
+        }
+        if (error != null) {
+            error.onError();
+        }
+    }
+
+    private void onLumiaPrecaptureTimeout(CaptureRequest startRequest) {
+        boolean nativeStill;
+        synchronized (background_camera_lock) {
+            if (startRequest == null || lumiaPrecaptureStart != startRequest
+                    || lumiaPrecapture == null || state != STATE_WAITING_PRECAPTURE_START) {
+                return;
+            }
+            Integer requestedMode = startRequest.get(CaptureRequest.CONTROL_AE_MODE);
+            boolean sameFlashMode = requestedMode != null
+                    && (requestedMode == CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH
+                        && "flash_auto".equals(camera_settings.flash_value)
+                        || requestedMode == CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                        && "flash_on".equals(camera_settings.flash_value));
+            // The still builder uses camera_settings (the preview can still carry AF-only settings).
+            nativeStill = lumiaNativeStillFallback && sameFlashMode
+                    && hasCaptureSession() && picture_cb != null
+                    && lumiaPrecapture.canRequestNativeStill(SystemClock.elapsedRealtime());
+            if (nativeStill) {
+                lumiaPrecapture = null;
+                lumiaPrecaptureStart = null;
+                lumiaFreshFlashStill = true;
+                state = STATE_NORMAL;
+                precapture_state_change_time_ms = -1;
+                count_precapture_timeout++;
+            }
+        }
+        if (nativeStill) {
+            // Keep the original AUTO/ON AE mode and ask the native still path for a fresh frame.
+            Log.w(TAG, "LUMIA_FLASH_NATIVE_STILL aeMode="
+                    + startRequest.get(CaptureRequest.CONTROL_AE_MODE));
+            takePictureAfterPrecapture();
+        } else {
+            Log.w(TAG, windowsFlashSchedule ? "WINFLASH_PRECAPTURE_TIMEOUT"
+                    : "LUMIA_FLASH_PRECAPTURE_UNCONFIRMED");
+            abortLumiaPrecapture(startRequest);
+        }
+    }
+
     private void runPrecapture() {
         if( MyDebug.LOG )
             Log.d(TAG, "runPrecapture");
+        if( lumia_af_flash_suppressed ) {
+            lumia_af_flash_suppressed = false;
+            camera_settings.setupBuilder(previewBuilder, false);
+        }
 
         BLOCK_FOR_EXTENSIONS(); // not supported for extension sessions
 
@@ -7228,6 +7830,7 @@ public class CameraController2 extends CameraController {
 
         synchronized( background_camera_lock ) {
             if( !hasCaptureSession() ) {
+                if (lumia_order_fnf) LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
                 if( MyDebug.LOG )
                     Log.d(TAG, "no camera or capture session");
                 return;
@@ -7263,9 +7866,27 @@ public class CameraController2 extends CameraController {
 
                 // now set precapture
                 precaptureBuilder.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_START);
-                captureSession.capture(precaptureBuilder.build(), previewCaptureCallback, handler);
+                CaptureRequest startRequest = precaptureBuilder.build();
+                lumiaPrecapture = guardLumiaFlash() ? new LumiaPrecapture() : null;
+                lumiaPrecaptureStart = lumiaPrecapture != null ? startRequest : null;
+                lumiaFlashTrace = lumiaPrecapture != null
+                        && LumiaWindowsArc.flag("persist.debug.lumia.flash_trace");
+                lumiaNativeStillFallback = lumiaPrecapture != null
+                        && LumiaWindowsArc.flag("persist.debug.lumia.flash_fallback");
+                int sequence = captureSession.capture(startRequest, previewCaptureCallback, handler);
+                if (lumiaFlashTrace) {
+                    Log.i(TAG, "LUMIA_FLASH_START seq=" + sequence
+                            + " aeMode=" + startRequest.get(CaptureRequest.CONTROL_AE_MODE)
+                            + " flashAvailable=" + characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)
+                            + " orderedFnf=" + lumia_order_fnf);
+                }
+                if ((windowsFlashSchedule || lumiaNativeStillFallback) && lumiaPrecapture != null) {
+                    handler.postDelayed(() -> onLumiaPrecaptureTimeout(startRequest), lumia_precapture_done_timeout_c);
+                    if (windowsFlashSchedule) Log.i(TAG, "WINFLASH_PRECAPTURE_START");
+                }
             }
             catch(CameraAccessException e) {
+                if (lumia_order_fnf) LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
                 MyDebug.logStackTrace(TAG, "failed to precapture", e);
                 jpeg_todo = false;
                 raw_todo = false;
@@ -7432,6 +8053,26 @@ public class CameraController2 extends CameraController {
             debug_time = System.currentTimeMillis();
         }
 
+        if (lumiaSession == LUMIA_SESSION_VIEWFINDER) {
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                new Handler(Looper.getMainLooper()).post(() -> takePicture(picture, error));
+                return;
+            }
+            try {
+                createCaptureSession(true, null, null, null, false, LUMIA_SESSION_STILL, true);
+            } catch (CameraControllerException first) {
+                lumiaSplitFailed = true;
+                Log.w(TAG, "WINMODES_SESSION_FALLBACK still", first);
+                try {
+                    createCaptureSession(true, null, null, null, false, LUMIA_SESSION_DEFAULT, true);
+                } catch (CameraControllerException second) {
+                    Log.w(TAG, "WINMODES_SESSION_FALLBACK full", second);
+                    error.onError();
+                    return;
+                }
+            }
+        }
+
         boolean call_takePictureAfterPrecapture = false;
         boolean call_runFakePrecapture = false;
         boolean call_runPrecapture = false;
@@ -7448,6 +8089,19 @@ public class CameraController2 extends CameraController {
             this.raw_todo = imageReaderRaw != null;
             this.done_all_captures = false;
             this.take_picture_error_cb = error;
+            lumiaPrecapture = null;
+            lumiaPrecaptureStart = null;
+            lumiaFreshFlashStill = false;
+            if (lumia_capture_plan != null) resetLumiaBracket();
+            lumia_skip_auto_flash = false;
+            lumia_fnf_capture = -1;
+            lumia_order_fnf = "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
+                    && !previewIsVideoMode && !use_fake_precapture_mode
+                    && LumiaWindowsArc.flag("persist.debug.lumia.fnf_order");
+            // Lumia Dynamic Flash: ambient (no-flash) AE of the preview before any pre-flash
+            lumia_ambient_exposure = capture_result_has_exposure_time ? capture_result_exposure_time : -1;
+            lumia_ambient_iso = capture_result_has_iso ? capture_result_iso : -1;
+            lumia_ambient_frame = capture_result_has_frame_duration ? capture_result_frame_duration : -1;
             this.fake_precapture_torch_performed = false; // just in case still on?
             if( sessionType == SessionType.SESSIONTYPE_NORMAL && !ready_for_capture ) {
                 if( MyDebug.LOG )
@@ -7509,11 +8163,14 @@ public class CameraController2 extends CameraController {
                     // of caution and don't skip the precapture
                     //boolean needs_flash = capture_result_ae != null && capture_result_ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED;
                     boolean needs_flash = capture_result_ae != null && capture_result_ae != CaptureResult.CONTROL_AE_STATE_CONVERGED;
+                    if( lumia_af_flash_suppressed )
+                        needs_flash = true; // AE ran without the flash mode during AF; its state says nothing about flash
                     if( camera_settings.flash_value.equals("flash_auto") && !needs_flash ) {
                         // if we call precapture anyway, flash wouldn't fire - but we tend to have a pause
                         // so skipping the precapture if flash isn't going to fire makes this faster
                         if( MyDebug.LOG )
                             Log.d(TAG, "flash auto, but we don't need flash");
+                        lumia_skip_auto_flash = true;
                         call_takePictureAfterPrecapture = true;
                     }
                     else {
@@ -7538,7 +8195,7 @@ public class CameraController2 extends CameraController {
             runFakePrecapture();
         }
         else if( call_runPrecapture ) {
-            runPrecapture();
+            if (!queueAmbientBeforePrecapture()) runPrecapture();
         }
         if( MyDebug.LOG ) {
             Log.d(TAG, "takePicture() took: " + (System.currentTimeMillis() - debug_time));
@@ -7876,6 +8533,10 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureFailed(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull CaptureFailure failure) {
+            if (lumiaFlashTrace && request == lumiaPrecaptureStart) {
+                Log.w(TAG, "LUMIA_FLASH_START_FAILED frame=" + failure.getFrameNumber()
+                        + " reason=" + failure.getReason() + " seq=" + failure.getSequenceId());
+            }
             if( MyDebug.LOG ) {
                 Log.e(TAG, "onCaptureFailed: " + failure);
                 Log.d(TAG, "reason: " + failure.getReason());
@@ -7956,7 +8617,7 @@ public class CameraController2 extends CameraController {
                 }
             }
             process(request, result);
-            processCompleted(request, result);
+            processCompleted(session, request, result);
             super.onCaptureCompleted(session, request, result); // API docs say this does nothing, but call it just to be safe (as with Google Camera)
         }
 
@@ -8074,7 +8735,13 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "CONTROL_AWB_STATE = " + awb_state);
             }*/
 
-            boolean autofocus_timeout = autofocus_time_ms != -1 && System.currentTimeMillis() > autofocus_time_ms + autofocus_timeout_c;
+            /* Lumia: with the flash enabled the native AEC runs an LED-assisted AF scan (4-5 s in
+             * the dark at 15 fps) and drops any precapture trigger sent during it; let that AF
+             * finish before the precapture so the pre-flash runs. */
+            String lumia_flash = camera_settings.flash_value;
+            boolean lumia_flash_af = lumia_flash != null && !lumia_flash.equals("flash_off") && !lumia_flash.contains("torch") && !lumia_flash.contains("frontscreen");
+            long lumia_af_timeout = lumia_flash_af || lumiaLongAf ? lumia_flash_autofocus_timeout_c : autofocus_timeout_c;
+            boolean autofocus_timeout = autofocus_time_ms != -1 && System.currentTimeMillis() > autofocus_time_ms + lumia_af_timeout;
             if( MyDebug.LOG && autofocus_timeout )
                 Log.d(TAG, "autofocus timeout!");
             if( af_state != null && af_state == CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN && !autofocus_timeout ) {
@@ -8138,6 +8805,11 @@ public class CameraController2 extends CameraController {
                     if( MyDebug.LOG )
                         Log.e(TAG, "waiting for autofocus but af_state is null");
                     test_af_state_null_focus++;
+                    if( lumia_af_torch_only ) {
+                        lumia_af_torch_only = false;
+                        camera_settings.setupBuilder(previewBuilder, false);
+                        try { setRepeatingRequest(); } catch(CameraAccessException | IllegalStateException e) { MyDebug.logStackTrace(TAG, "failed to turn off the focus light", e); }
+                    }
                     state = STATE_NORMAL;
                     precapture_state_change_time_ms = -1;
                     if( autofocus_cb != null ) {
@@ -8199,6 +8871,18 @@ public class CameraController2 extends CameraController {
                                     Log.d(TAG, "torch was enabled for autofocus, leave it on for capture (fake precapture code)");
                             }
                         }
+                        if( lumia_af_torch_only ) {
+                            // R20 focus light "auto": the LED was only for the AF scan - back to flash off
+                            lumia_af_torch_only = false;
+                            camera_settings.setupBuilder(previewBuilder, false);
+                            try {
+                                capture();
+                                setRepeatingRequest();
+                            }
+                            catch(CameraAccessException | IllegalStateException e) {
+                                MyDebug.logStackTrace(TAG, "failed to turn off the focus light", e);
+                            }
+                        }
                         if( autofocus_cb != null ) {
                             autofocus_cb.onAutoFocus(focus_success);
                             autofocus_cb = null;
@@ -8206,6 +8890,44 @@ public class CameraController2 extends CameraController {
                         autofocus_time_ms = -1;
                         capture_follows_autofocus_hint = false;
                     }
+                }
+            }
+            else if (state == STATE_WAITING_PRECAPTURE_START && lumiaPrecapture != null) {
+                boolean precapture = ae_state != null && ae_state == CaptureResult.CONTROL_AE_STATE_PRECAPTURE;
+                boolean ready = ae_state != null && (ae_state == CaptureResult.CONTROL_AE_STATE_CONVERGED
+                        || ae_state == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
+                        || ae_state == CaptureResult.CONTROL_AE_STATE_LOCKED);
+                CaptureRequest startRequest = lumiaPrecaptureStart;
+                LumiaPrecapture sequence = lumiaPrecapture;
+                if (startRequest == null || sequence == null) return;
+                boolean start = request == startRequest;
+                Integer flashState = result.get(CaptureResult.FLASH_STATE);
+                Integer mode = result.get(CaptureResult.CONTROL_AE_MODE);
+                Integer requestedMode = startRequest.get(CaptureRequest.CONTROL_AE_MODE);
+                boolean nativeReady = flashState != null && flashState == CaptureResult.FLASH_STATE_READY
+                        && mode != null && mode.equals(requestedMode)
+                        && (mode == CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                            || ae_state != null && ae_state == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED);
+                if (lumiaFlashTrace) {
+                    Log.i(TAG, "LUMIA_FLASH_RESULT frame=" + result.getFrameNumber()
+                            + " start=" + start + " ae=" + ae_state + " aeMode=" + mode
+                            + " flash=" + flashState + " nativeReady=" + nativeReady);
+                }
+                if (sequence.update(result.getFrameNumber(), start, precapture, ready,
+                        nativeReady, SystemClock.elapsedRealtime())) {
+                    synchronized (background_camera_lock) {
+                        if (lumiaPrecaptureStart != startRequest) return;
+                        lumiaPrecapture = null;
+                        lumiaPrecaptureStart = null;
+                        lumiaFreshFlashStill = true;
+                        state = STATE_NORMAL;
+                        precapture_state_change_time_ms = -1;
+                    }
+                    Log.i(TAG, "LUMIA_FLASH_PRECAPTURE_READY frame=" + result.getFrameNumber());
+                    takePictureAfterPrecapture();
+                } else if (precapture_state_change_time_ms != -1
+                        && System.currentTimeMillis() - precapture_state_change_time_ms > lumia_precapture_done_timeout_c) {
+                    onLumiaPrecaptureTimeout(startRequest);
                 }
             }
             else if( state == STATE_WAITING_PRECAPTURE_START ) {
@@ -8225,6 +8947,7 @@ public class CameraController2 extends CameraController {
                         Log.d(TAG, "precapture started after: " + (System.currentTimeMillis() - precapture_state_change_time_ms));
                     }
                     state = STATE_WAITING_PRECAPTURE_DONE;
+                    lumia_precapture_out_frames = 0;
                     precapture_state_change_time_ms = System.currentTimeMillis();
                 }
                 else if( precapture_state_change_time_ms != -1 && System.currentTimeMillis() - precapture_state_change_time_ms > precapture_start_timeout_c ) {
@@ -8233,6 +8956,7 @@ public class CameraController2 extends CameraController {
                     Log.e(TAG, "precapture start timeout");
                     count_precapture_timeout++;
                     state = STATE_WAITING_PRECAPTURE_DONE;
+                    lumia_precapture_out_frames = 0;
                     precapture_state_change_time_ms = System.currentTimeMillis();
                 }
             }
@@ -8245,7 +8969,19 @@ public class CameraController2 extends CameraController {
                     else
                         Log.d(TAG, "CONTROL_AE_STATE is null");
                 }
-                if( ae_state == null || ae_state != CaptureResult.CONTROL_AE_STATE_PRECAPTURE ) {
+                /* Lumia: the AIS AEC port drops out of PRECAPTURE for a single frame right after
+                 * the trigger (pre-flash not even started) and only ends it for good once the
+                 * flash exposure is computed. Require 3 consecutive frames outside PRECAPTURE. */
+                boolean lumia_out = ae_state == null || ae_state != CaptureResult.CONTROL_AE_STATE_PRECAPTURE;
+                if( lumia_out && result.getFrameNumber() != lumia_precapture_last_frame ) {
+                    lumia_precapture_last_frame = result.getFrameNumber();
+                    lumia_precapture_out_frames++;
+                }
+                else if( !lumia_out )
+                    lumia_precapture_out_frames = 0;
+                if( lumia_out && lumia_precapture_out_frames >= 3 ) {
+                    lumia_precapture_out_frames = 0;
+                    Log.i(TAG, "Lumia precapture completed after: " + (System.currentTimeMillis() - precapture_state_change_time_ms) + " ms");
                     if( MyDebug.LOG ) {
                         Log.d(TAG, "precapture completed after: " + (System.currentTimeMillis() - precapture_state_change_time_ms));
                     }
@@ -8253,7 +8989,7 @@ public class CameraController2 extends CameraController {
                     precapture_state_change_time_ms = -1;
                     takePictureAfterPrecapture();
                 }
-                else if( precapture_state_change_time_ms != -1 && System.currentTimeMillis() - precapture_state_change_time_ms > precapture_done_timeout_c ) {
+                else if( precapture_state_change_time_ms != -1 && System.currentTimeMillis() - precapture_state_change_time_ms > lumia_precapture_done_timeout_c ) {
                     // just in case
                     // always log error, so we can look for it when manually testing with logging disabled
                     Log.e(TAG, "precapture done timeout");
@@ -8565,8 +9301,48 @@ public class CameraController2 extends CameraController {
                             }
                             face_detection_listener.onFaceDetection(faces);
                         }
+                        lumiaFace3A(camera_faces, sensor_rect);
                     }
                 }
+            }
+        }
+
+        /** R07: Windows hands the main face (CalculateFaceWeights) to AEC/AWB as FaceRoi. Opt-in until compared on
+         *  the phone (persist.debug.lumia.face3a=1); never overrides a touch metering area. */
+        private void lumiaFace3A(android.hardware.camera2.params.Face [] camera_faces, Rect frame) {
+            if( !lumia_face3a || previewBuilder == null || camera_settings.ae_regions != null )
+                return;
+            MeteringRectangle region = null;
+            if( camera_faces.length > 0 ) {
+                int [][] rects = new int[camera_faces.length][];
+                for(int i=0;i<camera_faces.length;i++) {
+                    Rect b = camera_faces[i].getBounds();
+                    rects[i] = new int[]{b.left - frame.left, b.top - frame.top, b.right - frame.left, b.bottom - frame.top};
+                }
+                int main = lumia_face_weights.mainFace(rects, frame.width(), frame.height());
+                Rect b = camera_faces[main].getBounds();
+                region = new MeteringRectangle(Math.max(0, b.left), Math.max(0, b.top), Math.max(1, b.width()), Math.max(1, b.height()), MeteringRectangle.METERING_WEIGHT_MAX);
+            }
+            else
+                lumia_face_weights.reset();
+            long now = System.currentTimeMillis();
+            boolean changed = region == null ? lumia_face_region != null
+                    : lumia_face_region == null || Math.abs(region.getX() - lumia_face_region.getX()) + Math.abs(region.getY() - lumia_face_region.getY())
+                      + Math.abs(region.getWidth() - lumia_face_region.getWidth()) > frame.width() / 20;
+            if( !changed || (region != null && now - lumia_face_region_time < 300) )
+                return;
+            lumia_face_region = region;
+            lumia_face_region_time = now;
+            MeteringRectangle [] regions = region == null ? null : new MeteringRectangle[]{region};
+            try {
+                previewBuilder.set(CaptureRequest.CONTROL_AE_REGIONS, regions);
+                Integer max_awb = characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AWB);
+                if( max_awb != null && max_awb > 0 )
+                    previewBuilder.set(CaptureRequest.CONTROL_AWB_REGIONS, regions);
+                setRepeatingRequest();
+            }
+            catch(CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+                MyDebug.logStackTrace(TAG, "failed to set the face region", e);
             }
         }
 
@@ -8613,11 +9389,20 @@ public class CameraController2 extends CameraController {
 
         /** This should be called when a capture result corresponds to a capture that has completed.
          */
-        private void handleCaptureCompleted(CaptureResult result) {
+        private void handleCaptureCompleted(CameraCaptureSession session, CaptureResult result) {
             if( MyDebug.LOG )
                 Log.d(TAG, "capture request completed");
             test_capture_results++;
             modified_from_camera_settings = false;
+
+            if (lumiaFreshFlashStill) {
+                Log.i(TAG, "LUMIA_FLASH_STILL frame=" + result.getFrameNumber()
+                        + " flash=" + result.get(CaptureResult.FLASH_STATE)
+                        + " ae=" + result.get(CaptureResult.CONTROL_AE_STATE)
+                        + " exposureNs=" + result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                        + " iso=" + result.get(CaptureResult.SENSOR_SENSITIVITY));
+                lumiaFreshFlashStill = false;
+            }
 
             handleRawCaptureResult(result);
 
@@ -8657,7 +9442,15 @@ public class CameraController2 extends CameraController {
                 }
                 catch(CameraAccessException e) {
                     MyDebug.logStackTrace(TAG, "failed to start preview after taking photo", e);
-                    preview_error_cb.onError();
+                    // review 23.11 #1: Dispatch the handler on the UI thread for this capture session only.
+                    ((Activity) context).runOnUiThread(() -> {
+                        synchronized (background_camera_lock) {
+                            if (camera == null || captureSession != session) {
+                                return;
+                            }
+                        }
+                        preview_error_cb.onError();
+                    });
                 }
             }
             fake_precapture_torch_performed = false;
@@ -8702,7 +9495,7 @@ public class CameraController2 extends CameraController {
 
         /** Processes a total result.
          */
-        private void processCompleted(CaptureRequest request, CaptureResult result) {
+        private void processCompleted(CameraCaptureSession session, CaptureRequest request, CaptureResult result) {
             /*if( MyDebug.LOG )
                 Log.d(TAG, "processCompleted");*/
 
@@ -8754,7 +9547,7 @@ public class CameraController2 extends CameraController {
 
             RequestTagType tag_type = getRequestTagType(request);
             if( tag_type == RequestTagType.CAPTURE ) {
-                handleCaptureCompleted(result);
+                handleCaptureCompleted(session, result);
             }
             else if( tag_type == RequestTagType.CAPTURE_BURST_IN_PROGRESS ) {
                 handleCaptureBurstInProgress(result);

@@ -748,8 +748,10 @@ public class ExifHandler extends Thread {
             }
         }
         else if( needGPSExifFix(is_jpeg, using_camera2, store_location) ) {
-            // fine to ignore request.remove_device_exif, as this is a separate user option
-            fixGPSTimestamp(exif, current_date);
+            // Lumia: Windows writes no GPS time stamps (R26), so the Camera2 time-stamp fix is not needed;
+            // the GPS block is reduced to the Windows layout instead
+            if( !LumiaGeotag.windowsStyle(exif) )
+                fixGPSTimestamp(exif, current_date);
         }
     }
 

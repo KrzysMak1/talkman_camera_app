@@ -17,6 +17,7 @@ public class OpenCameraApplication extends Application {
             Log.d(TAG, "onCreate");
         super.onCreate();
         checkAppReplacingState();
+        LumiaControls.init(this);
     }
 
     private void checkAppReplacingState() {

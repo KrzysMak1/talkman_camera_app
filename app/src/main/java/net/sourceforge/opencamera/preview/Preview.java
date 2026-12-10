@@ -4,7 +4,8 @@ import net.sourceforge.opencamera.JavaImageFunctionsHDR;
 import net.sourceforge.opencamera.JavaImageFunctionsPreview;
 import net.sourceforge.opencamera.JavaImageProcessing;
 import net.sourceforge.opencamera.cameracontroller.RawImage;
-//import net.sourceforge.opencamera.MainActivity;
+import net.sourceforge.opencamera.LumiaWindowsArc;
+import net.sourceforge.opencamera.MainActivity;
 import net.sourceforge.opencamera.MyDebug;
 import net.sourceforge.opencamera.R;
 import net.sourceforge.opencamera.TakePhoto;
@@ -72,6 +73,7 @@ import android.os.Bundle;
 //import android.os.Environment;
 import android.os.Handler;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
@@ -256,6 +258,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     private final IntentFilter battery_ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
     private final Timer batteryCheckVideoTimer = new Timer();
     private TimerTask batteryCheckVideoTimerTask;
+    private long captureTimerDeadlineUptimeMs;
+    private long captureTimerDurationMs;
     private long take_photo_time; // if taking photo on timer, planned time when we'll take the photo
     private long last_take_photo_time = -1; // last time we called takePhoto()
     private int remaining_repeat_photos;
@@ -591,6 +595,14 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             Log.d(TAG, "focus x, y: " + focus_x + ", " + focus_y);
         }
         Rect rect = new Rect();
+        if( "talkman".equals(android.os.Build.DEVICE) ) {
+            // R03/R04: Windows Lumia Camera touch window (0.2 x 0.35 of the frame, AF.Results.AFWindow)
+            int [] r = net.sourceforge.opencamera.LumiaTouchArea.rect((int)focus_x, (int)focus_y);
+            rect.set(r[0], r[1], r[2], r[3]);
+            ArrayList<CameraController.Area> areas = new ArrayList<>();
+            areas.add(new CameraController.Area(rect, 1000));
+            return areas;
+        }
         rect.left = (int)focus_x - focus_size;
         rect.right = (int)focus_x + focus_size;
         rect.top = (int)focus_y - focus_size;
@@ -1895,18 +1907,22 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     Log.d(TAG, "test failing to open camera");
                 throw new CameraControllerException();
             }
+            // review 23.11 #1: A posted error can outlive the controller that reported it.
+            CameraController[] openedController = new CameraController[1];
             CameraController.ErrorCallback cameraErrorCallback = new CameraController.ErrorCallback() {
                 public void onError() {
                     if( MyDebug.LOG )
                         Log.e(TAG, "error from CameraController: camera device failed");
-                    if( camera_controller != null ) {
-                        if( MyDebug.LOG )
-                            Log.e(TAG, "set camera_controller to null");
-                        camera_controller = null;
-                        camera_open_state = CameraOpenState.CAMERAOPENSTATE_CLOSED;
-                        preview_started_state = PREVIEW_NOT_STARTED;
-                        applicationInterface.onCameraError();
-                    }
+                    ((Activity) getContext()).runOnUiThread(() -> {
+                        if( camera_controller != null && camera_controller == openedController[0] ) {
+                            if( MyDebug.LOG )
+                                Log.e(TAG, "set camera_controller to null");
+                            camera_controller = null;
+                            camera_open_state = CameraOpenState.CAMERAOPENSTATE_CLOSED;
+                            preview_started_state = PREVIEW_NOT_STARTED;
+                            applicationInterface.onCameraError();
+                        }
+                    });
                 }
             };
             if( using_android_l ) {
@@ -1914,7 +1930,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     public void onError() {
                         if( MyDebug.LOG )
                             Log.e(TAG, "error from CameraController: preview failed to start");
-                        applicationInterface.onFailedStartPreview();
+                        if( camera_controller != null && camera_controller == openedController[0] ) {
+                            applicationInterface.onFailedStartPreview();
+                        }
                     }
                 };
                 camera_controller_local = new CameraController2(Preview.this.getContext(), cameraId, cameraIdSPhysical, camera_features_caches, previewErrorCallback, cameraErrorCallback);
@@ -1924,6 +1942,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
             else
                 camera_controller_local = new CameraController1(cameraId, cameraErrorCallback);
+            openedController[0] = camera_controller_local;
             //throw new CameraControllerException(); // uncomment to test camera not opening
         }
         catch(CameraControllerException e) {
@@ -2177,6 +2196,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             camera_controller.setCameraExtension(false, 0);
         }
 
+        if( applicationInterface instanceof net.sourceforge.opencamera.MyApplicationInterface ) {
+            net.sourceforge.opencamera.lumiaui.ProCameraControls.prepareCamera2(this);
+        }
         setupCameraParameters();
 
         updateFlashForVideo();
@@ -2234,7 +2256,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             camera_controller.setJpegR(false);
         }
 
-        if( this.supports_raw && applicationInterface.getRawPref() != ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY ) {
+        if( this.supports_raw && (applicationInterface.getRawPref() != ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY ||
+                (applicationInterface instanceof net.sourceforge.opencamera.MyApplicationInterface &&
+                 ((net.sourceforge.opencamera.MyApplicationInterface)applicationInterface).lumiaArcWantsRaw())) ) {
             camera_controller.setRaw(true, applicationInterface.getMaxRawImages());
         }
         else {
@@ -2908,7 +2932,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             this.isos = null; // if supports_iso_range==true, caller shouldn't be using getSupportedISOs()
 
             // now set the desired ISO mode/value
-            if( value.equals(CameraController.ISO_DEFAULT) ) {
+            // Windows video uses auto exposure so EV remains usable after shooting with manual ISO.
+            boolean windows_video = is_video && using_android_l && getContext() instanceof MainActivity
+                    && ((MainActivity) getContext()).isWindowsCameraUi();
+            if( windows_video || value.equals(CameraController.ISO_DEFAULT) ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "setting auto iso");
                 camera_controller.setManualISO(false, 0);
@@ -3457,6 +3484,23 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             else {
                 double targetRatio = ((double) profile.videoFrameWidth) / (double) profile.videoFrameHeight;
                 new_size = getOptimalVideoPictureSize(photo_sizes, targetRatio);
+                if (using_android_l && photo_sizes != null && camera_controller.getCameraId() == 0
+                        && "talkman".equals(Build.DEVICE)
+                        && net.sourceforge.opencamera.LumiaWindowsArc.flag("persist.debug.lumia.winmodes_stream")
+                        && profile.videoFrameWidth <= 1920 && profile.videoFrameHeight <= 1080) {
+                    // Preserve live JPEG snapshots without growing the sensor
+                    // request beyond the video's readout envelope.
+                    CameraController.Size compatible = null;
+                    for (CameraController.Size size : photo_sizes) {
+                        if (size.width <= profile.videoFrameWidth
+                                && size.height <= profile.videoFrameHeight
+                                && Math.abs((double) size.width / size.height - targetRatio) <= 0.05
+                                && (compatible == null || size.width > compatible.width))
+                            compatible = size;
+                    }
+                    if (compatible != null)
+                        new_size = compatible;
+                }
             }
         }
         else {
@@ -3869,9 +3913,48 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 break;
         }
 
+        if( "talkman".equals(Build.DEVICE)
+                && video_profile.fileFormat == MediaRecorder.OutputFormat.MPEG_4
+                && video_profile.videoCodec == MediaRecorder.VideoEncoder.H264
+                && LumiaWindowsArc.flag("debug.stagefright.talkmanavc") ) {
+            applyTalkmanVideoDefaults(video_profile, bitrate_value.equals("default"),
+                    channels_value.equals("audio_default"));
+        }
+
         if( MyDebug.LOG )
             Log.d(TAG, "returning video_profile: " + video_profile);
         return video_profile;
+    }
+
+    private static void applyTalkmanVideoDefaults(VideoProfile profile, boolean defaultBitrate,
+                                                  boolean defaultAudioChannels) {
+        final boolean hd = profile.videoFrameWidth == 1280 && profile.videoFrameHeight == 720;
+        final boolean fullHd = profile.videoFrameWidth == 1920 && profile.videoFrameHeight == 1080;
+        final boolean uhd = profile.videoFrameWidth == 3840 && profile.videoFrameHeight == 2160;
+        final int fps = profile.videoFrameRate;
+        if( hd && fps == 30 && profile.videoCaptureRate == 120.0 && !profile.record_audio ) {
+            // The profile is already scaled to playback speed at this point.
+            if( defaultBitrate )
+                profile.videoBitRate = 9_000_000;
+            return;
+        }
+
+        if( !(hd || fullHd || uhd) || profile.videoCaptureRate != fps
+                || (fps != 24 && fps != 25 && fps != 30 && (fps != 60 || uhd)) )
+            return;
+        if( defaultBitrate && uhd ) {
+            // Windows Camera's UHD overrides for 24, 25 and 30 fps.
+            profile.videoBitRate = fps == 24 ? 0x2600000 : fps == 25 ? 0x2900000 : 0x3200000;
+        }
+        else if( defaultBitrate && hd && fps == 30 ) {
+            profile.videoBitRate = 9_000_000;
+        }
+        if( fps != 60 && profile.record_audio && profile.audioCodec == MediaRecorder.AudioEncoder.AAC
+                && (defaultAudioChannels || profile.audioChannels == 2) ) {
+            profile.audioChannels = 2;
+            profile.audioBitRate = 192_000;
+            profile.audioSampleRate = 48_000;
+        }
     }
 
     private static String formatFloatToString(final float f) {
@@ -4216,6 +4299,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     // for taking photos - see http://developer.android.com/reference/android/hardware/Camera.Parameters.html#setRotation(int)
+    /** Device orientation (0/90/180/270) from the orientation listener; the Windows UI turns its icons with it. */
+    public int getDeviceOrientationDegrees() {
+        return current_orientation;
+    }
+
     private void onOrientationChanged(int orientation) {
 		/*if( MyDebug.LOG ) {
 			Log.d(TAG, "onOrientationChanged()");
@@ -5694,6 +5782,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
         }
         take_photo_time = System.currentTimeMillis() + timer_delay;
+        captureTimerDeadlineUptimeMs = SystemClock.uptimeMillis() + timer_delay;
+        captureTimerDurationMs = timer_delay;
         if( MyDebug.LOG )
             Log.d(TAG, "take photo at: " + take_photo_time);
 		/*if( !repeated ) {
@@ -6403,6 +6493,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      *  This does nothing if isVideoRecording() returns false, or not on Android 7 or higher.
      */
     public void pauseVideo() {
+        pauseVideo(true);
+    }
+
+    public void pauseVideo(boolean show_toast) {
         if( MyDebug.LOG )
             Log.d(TAG, "pauseVideo");
         if( Build.VERSION.SDK_INT < Build.VERSION_CODES.N ) {
@@ -6415,7 +6509,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 video_recorder.resume();
                 video_recorder_is_paused = false;
                 video_start_time = System.currentTimeMillis();
-                this.showToast(pause_video_toast, R.string.video_resume, true);
+                if( show_toast ) {
+                    this.showToast(pause_video_toast, R.string.video_resume, true);
+                }
             }
             else {
                 if( MyDebug.LOG )
@@ -6428,7 +6524,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     Log.d(TAG, "last_time: " + last_time);
                     Log.d(TAG, "video_accumulated_time is now: " + video_accumulated_time);
                 }
-                this.showToast(pause_video_toast, R.string.video_pause, true);
+                if( show_toast ) {
+                    this.showToast(pause_video_toast, R.string.video_pause, true);
+                }
             }
         }
         else {
@@ -6454,6 +6552,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         this.last_take_photo_time = System.currentTimeMillis();
         applicationInterface.cameraInOperation(true, false);
         String current_ui_focus_value = getCurrentFocusValue();
+        final boolean lumia_refocus = !is_video && !continuous_fast_burst &&
+            camera_controller instanceof net.sourceforge.opencamera.cameracontroller.CameraController1 &&
+            net.sourceforge.opencamera.LumiaControls.rearStillAutoMode(camera_controller.getCameraId());
         if( MyDebug.LOG )
             Log.d(TAG, "current_ui_focus_value is " + current_ui_focus_value);
 
@@ -6511,7 +6612,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 camera_controller.autoFocus(autoFocusCallback, true);
             }
         }
-        else if( skip_autofocus || this.recentlyFocused() ) {
+        else if( (skip_autofocus || this.recentlyFocused()) && !lumia_refocus ) {
             if( MyDebug.LOG ) {
                 if( skip_autofocus ) {
                     Log.d(TAG, "skip_autofocus flag set");
@@ -6551,6 +6652,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                         if( MyDebug.LOG )
                             Log.d(TAG, "autofocus complete: " + success);
                         ensureFlashCorrect(); // need to call this in case user takes picture before startup focus completes!
+                        if( lumia_refocus && !success )
+                            showToast(null, "Nie udało się potwierdzić ostrości. Ustabilizuj telefon i wybierz wyraźny szczegół.", false);
                         prepareAutoFocusPhoto();
                         takePhotoWhenFocused(continuous_fast_burst);
                     }
@@ -7111,7 +7214,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
         }
         ensureFlashCorrect();
-        if( this.using_face_detection && !cancelled ) {
+        if( this.using_face_detection && !cancelled &&
+            !(camera_controller instanceof CameraController1 && ((CameraController1)camera_controller).holdingLumiaFocus()) ) {
             // On some devices such as mtk6589, face detection does not resume as written in documentation so we have
             // to cancelfocus when focus is finished
             if( camera_controller != null ) {
@@ -7128,6 +7232,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         if( local_take_photo_after_autofocus ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "take_photo_after_autofocus is set");
+            if( !cancelled && !success && camera_controller instanceof net.sourceforge.opencamera.cameracontroller.CameraController1 &&
+                net.sourceforge.opencamera.LumiaControls.rearStillAutoMode(camera_controller.getCameraId()) )
+                showToast(null, "Nie udało się potwierdzić ostrości. Ustabilizuj telefon i wybierz wyraźny szczegół.", false);
             prepareAutoFocusPhoto();
             takePhotoWhenFocused(false);
         }
@@ -7674,6 +7781,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         if( MyDebug.LOG )
             Log.d(TAG, "max: " + max);
         return max;
+    }
+
+    // review 23.11 #5: EV represented by one native exposure-compensation index.
+    public float getExposureStep() {
+        return exposure_step;
     }
 
     public boolean supportsExposures() {
@@ -9268,6 +9380,14 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         return take_photo_time;
     }
 
+    public long getCaptureTimerDeadlineUptimeMs() {
+        return captureTimerDeadlineUptimeMs;
+    }
+
+    public long getCaptureTimerDurationMs() {
+        return captureTimerDurationMs;
+    }
+
     /** Note this means the state of being paused after taking a photo (when pause preview option is
      *  enabled). Callers wanting to know if the camera preview is started or not should use
      *  isPreviewStarted().
@@ -9297,6 +9417,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         if( focus_started_time != -1 )
             return System.currentTimeMillis() - focus_started_time;
         return 0;
+    }
+
+    // review 23.11 #14: Identify a new focus result even when its outcome matches the previous one.
+    public long getFocusCompleteTime() {
+        return focus_complete_time;
     }
 
     public boolean isFocusRecentFailure() {

@@ -1705,10 +1705,19 @@ public class StorageUtils {
     }
 
     void openGallery() {
+        openGallery(false);
+    }
+
+    void openGallery(boolean useLumiaReview) {
         if( MyDebug.LOG )
             Log.d(TAG, "openGallery");
         //Intent intent = new Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
         Uri uri = getLastMediaScanned();
+        Uri reviewUri = uri;
+        String reviewName = null;
+        if (useLumiaReview && getLastMediaScannedCheckUri() != null) {
+            reviewUri = getLastMediaScannedCheckUri();
+        }
         boolean is_raw = uri != null && getLastMediaScannedIsRaw();
         if( MyDebug.LOG && uri != null ) {
             Log.d(TAG, "found cached most recent uri: " + uri);
@@ -1724,6 +1733,8 @@ public class StorageUtils {
                     Log.d(TAG, "filename: " + media.filename);
                 }
                 uri = media.getMediaStoreUri(context);
+                reviewUri = media.uri; // SAF permission applies to the document URI itself.
+                reviewName = media.filename;
                 if( MyDebug.LOG )
                     Log.d(TAG, "media uri:" + uri);
                 is_raw = media.filename != null && StorageUtils.filenameIsRaw(media.filename);
@@ -1743,6 +1754,7 @@ public class StorageUtils {
                     if( MyDebug.LOG )
                         Log.d(TAG, "uri no longer exists (1): " + uri);
                     uri = null;
+                    reviewUri = null;
                     is_raw = false;
                 }
                 else {
@@ -1753,12 +1765,42 @@ public class StorageUtils {
                 if( MyDebug.LOG )
                     Log.d(TAG, "uri no longer exists (2): " + uri);
                 uri = null;
+                reviewUri = null;
                 is_raw = false;
             }
+        }
+        // Lumia (Windows lock-screen camera): while locked, only media of this camera session can be
+        // viewed, in the Aparat viewer over the lock screen; nothing older and no gallery
+        android.app.KeyguardManager lumia_km = (android.app.KeyguardManager)context.getSystemService(Context.KEYGUARD_SERVICE);
+        if( lumia_km != null && lumia_km.isKeyguardLocked() && !((MainActivity)context).is_test ) {
+            Uri session = getLastMediaScanned();
+            if( session != null && !getLastMediaScannedIsRaw() && LumiaLivingViewerActivity.inSecureSession(context, session) ) {
+                context.startActivity(new Intent(context, LumiaLivingViewerActivity.class).setData(session)
+                        .putExtra(LumiaLivingViewerActivity.EXTRA_SECURE, true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            }
+            else {
+                Log.i(TAG, "locked: no photo of this camera session to show");
+            }
+            return;
+        }
+        if (useLumiaReview && !is_raw && reviewUri != null && !((MainActivity) context).is_test
+                && openLumiaReview(reviewUri, reviewName)) {
+            return;
         }
         if( uri == null ) {
             uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
             is_raw = false;
+        }
+        // Lumia Living Image: open the Living Image viewer (motion, export) instead of the gallery
+        if( !is_raw && !uri.equals(MediaStore.Images.Media.EXTERNAL_CONTENT_URI) && !((MainActivity)context).is_test
+                && (LumiaLivingViewerActivity.isLivingImage(context, uri) || LumiaLivingViewerActivity.hasRich(context, uri)) ) {
+            try {
+                context.startActivity(new Intent(context, LumiaLivingViewerActivity.class).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                return;
+            }
+            catch(Exception e) {
+                Log.w(TAG, "Living Image viewer unavailable: " + e);
+            }
         }
         if( !((MainActivity)context).is_test ) {
             // don't do if testing, as unclear how to exit activity to finish test (for testGallery())
@@ -1829,6 +1871,31 @@ public class StorageUtils {
                     MyDebug.logStackTrace(TAG, "SecurityException from ACTION_VIEW startActivity", e);
                 }
             }
+        }
+    }
+
+    private boolean openLumiaReview(Uri uri, String filename) {
+        try {
+            String mime = context.getContentResolver().getType(uri);
+            if (LumiaReviewMedia.isGenericMime(mime) && filename == null) {
+                filename = LumiaLivingViewerActivity.displayName(context, uri);
+            }
+            mime = LumiaReviewMedia.resolveMime(mime, filename);
+            if (mime == null) {
+                return false;
+            }
+            Class<?> viewer = LumiaMediaReviewActivity.class;
+            if ("image/jpeg".equals(mime)
+                    && (LumiaLivingViewerActivity.isLivingImage(context, uri)
+                    || LumiaLivingViewerActivity.hasRich(context, uri))) {
+                viewer = LumiaLivingViewerActivity.class;
+            }
+            context.startActivity(new Intent(context, viewer).setDataAndType(uri, mime)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            return true;
+        } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException e) {
+            Log.w(TAG, "Media review unavailable", e);
+            return false;
         }
     }
 }
