@@ -5,8 +5,8 @@ android {
     compileOptions.encoding = 'UTF-8'
 
     defaultConfig {
-        applicationId "net.sourceforge.opencamera"
-        minSdkVersion 23
+        applicationId "org.lineageos.lumiacamera"
+        minSdkVersion 24
         targetSdkVersion 36
         //compileSdkVersion 31 // needed to support appcompat:1.4.0 (which we need for emoji policy support, and not yet ready to target SDK 30)
 

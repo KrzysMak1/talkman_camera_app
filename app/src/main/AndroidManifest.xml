@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
-    android:versionCode="96"
-    android:versionName="1.56.2"
+    android:versionCode="9659"
+    android:versionName="1.56.2-lumia.43"
     android:installLocation="auto"
     tools:ignore="GoogleAppIndexingWarning">
     <!-- ignore GoogleAppIndexingWarning as we don't want to implement that -->
@@ -35,6 +35,15 @@
         android:theme="@style/AppTheme"
         android:largeHeap="true"
         >
+        <activity android:name="net.sourceforge.opencamera.LumiaLivingViewerActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity android:name=".LumiaMediaReviewActivity" android:exported="false"
+            android:theme="@android:style/Theme.Material" />
+        <activity android:name="net.sourceforge.opencamera.LumiaOptionsActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity android:name="net.sourceforge.opencamera.lumiaui.WinSettingsActivity" android:exported="false" android:theme="@style/LumiaWinSettings" />
+        <activity android:name="net.sourceforge.opencamera.lumiaui.VideoTrimActivity"
+            android:enableOnBackInvokedCallback="true"
+            android:exported="false"
+            android:theme="@style/LumiaWinSettings" />
         <!-- should not change the android:name, including moving to a subpackage - see http://android-developers.blogspot.co.uk/2011/06/things-that-cannot-change.html -->
         <activity
             android:name="net.sourceforge.opencamera.MainActivity"
