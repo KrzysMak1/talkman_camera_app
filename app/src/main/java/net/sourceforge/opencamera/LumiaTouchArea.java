@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera;
 
 /** R03/R04: touch focus/metering area of the Windows Lumia Camera. Windows makernotes (AF.Results.AFWindow, 20-21.11.2026)

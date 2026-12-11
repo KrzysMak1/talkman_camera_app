@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera;
 
 /** Selects the original scaler for an already selected 16:9 Bayer window. */

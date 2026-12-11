@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera.lumiaui;
 
 /** Reference geometry and dark-theme visual state from CaptureButton.xaml. */

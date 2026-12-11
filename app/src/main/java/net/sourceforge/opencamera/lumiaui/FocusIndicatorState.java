@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera.lumiaui;
 
 /** FocusIndicator.xaml geometry in epx and animation tracks in milliseconds. */

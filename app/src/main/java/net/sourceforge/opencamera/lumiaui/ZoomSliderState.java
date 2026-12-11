@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera.lumiaui;
 
 /** ZoomSlider.xaml geometry in epx, value mapping and opacity animation. */

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera;
 
 /** EXIF ISO like the Windows Lumia Camera (R08).

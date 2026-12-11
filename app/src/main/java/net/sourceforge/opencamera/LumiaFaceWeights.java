@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera;
 
 /** R07: main face for 3A as chosen by Windows LumiaDeviceMFT CProcessor_FaceTracker::CalculateFaceWeights

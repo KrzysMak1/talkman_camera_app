@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera;
 
 /** Packet word 8 of the Windows ARC request (talkman_arc_protocol.h):

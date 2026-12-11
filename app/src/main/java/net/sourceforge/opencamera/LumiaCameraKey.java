@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera;
 
 /** R20 Windows "Naciśnięcie i przytrzymanie przycisku aparatu" (Press and hold camera button: Video / Burst / Off).

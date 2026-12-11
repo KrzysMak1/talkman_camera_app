@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera.lumiaui;
 
 /** Geometry in epx and guidance derived from the Open Camera panorama target. */

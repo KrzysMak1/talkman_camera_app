@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera.lumiaui;
 
 /** Whole seconds remaining and the per-second HundredsBrush opacity from TimerControl.xaml. */

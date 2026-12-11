@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera.cameracontroller;
 
 /** Tracks AE results for one explicit precapture START. */

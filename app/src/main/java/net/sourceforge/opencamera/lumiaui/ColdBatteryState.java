@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera.lumiaui;
 
 /** Windows ColdBatteryMonitor.GetBatteryState for device model 2 (RM-1104/RM-1105/RM-1118), Microsoft.CameraApp.WP.dll

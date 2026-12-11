@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera.lumiaui;
 
 /** Settings geometry shared by the renderer and the host-side tests. All popup dimensions are in pixels. */
