@@ -1,4 +1,4 @@
-> **Historical document.** This file describes `lumia.6` on LineageOS 18.1 (Android 11). For the current build see [README-talkman.md](README-talkman.md).
+> **Historical document.** This file describes `lumia.6` on LineageOS 18.1 (Android 11). For the current build see [README.md](README.md).
 
 # Aparat Lumia — lokalna odmiana Open Camera
 
