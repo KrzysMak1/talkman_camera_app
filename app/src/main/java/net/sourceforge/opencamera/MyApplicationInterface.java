@@ -14,6 +14,7 @@ import java.util.Timer;
 import java.util.TimerTask;
 
 import net.sourceforge.opencamera.cameracontroller.CameraController;
+import net.sourceforge.opencamera.cameracontroller.CameraController2;
 import net.sourceforge.opencamera.cameracontroller.RawImage;
 import net.sourceforge.opencamera.preview.ApplicationInterface;
 import net.sourceforge.opencamera.preview.BasicApplicationInterface;
@@ -3532,9 +3533,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         if( MyDebug.LOG )
             Log.d(TAG, "saveImage");
 
-        System.gc();
-
         boolean image_capture_intent = isImageCaptureIntent();
+        if (!fastStillTiming()) System.gc();
         Uri image_capture_intent_uri = null;
         if( image_capture_intent ) {
             if( MyDebug.LOG )
@@ -3890,11 +3890,19 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         return success;
     }
 
+    boolean fastStillTiming() {
+        CameraController controller = main_activity.getPreview().getCameraController();
+        return controller instanceof CameraController2
+                && ((CameraController2) controller).windowsFastStill()
+                && !main_activity.getPreview().isVideo() && !isImageCaptureIntent()
+                && getPhotoMode() == PhotoMode.Standard;
+    }
+
     @Override
     public boolean onRawPictureTaken(RawImage raw_image, Date current_date) {
         if( MyDebug.LOG )
             Log.d(TAG, "onRawPictureTaken");
-        System.gc();
+        if (!fastStillTiming()) System.gc();
 
         n_capture_images_raw++;
         if( MyDebug.LOG )

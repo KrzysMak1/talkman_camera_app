@@ -5722,7 +5722,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             return;
         }
 
-        long timer_delay = applicationInterface.getTimerPref();
+        long timer_delay = is_video && windowsFastVideo() ? 0 : applicationInterface.getTimerPref();
 
         String repeat_mode_value = applicationInterface.getRepeatPref();
         if( repeat_mode_value.equals("unlimited") ) {
@@ -6114,6 +6114,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         return video_file_info;
     }
 
+    private boolean windowsFastVideo() {
+        return camera_controller instanceof CameraController2
+                && ((CameraController2) camera_controller).windowsFastVideo();
+    }
+
     /** Start video recording.
      */
     private void startVideoRecording(final boolean max_filesize_restart) {
@@ -6124,7 +6129,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         test_started_next_output_file = false;
         nextVideoFileInfo = null;
         final VideoProfile profile = getVideoProfile();
+        final boolean traceStart = windowsFastVideo();
+        final long startUs = traceStart ? SystemClock.elapsedRealtimeNanos() / 1000 : 0;
         VideoFileInfo info = createVideoFile(profile.fileExtension);
+        if (traceStart) Log.i(TAG, "RE16_VIDEO_STAGE fileUs="
+                + (SystemClock.elapsedRealtimeNanos() / 1000 - startUs));
         if( info == null ) {
             videoFileInfo = new VideoFileInfo();
             applicationInterface.onFailedCreateVideoFileError();
@@ -6254,7 +6263,21 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 if( MyDebug.LOG )
                     Log.d(TAG, "about to prepare video recorder");
 
-                local_video_recorder.prepare();
+                final long prepareUs = traceStart ? SystemClock.elapsedRealtimeNanos() / 1000 : 0;
+                if (traceStart) {
+                    // Drain in-flight viewfinder requests during recorder setup.
+                    // Keep the session open until the normal Camera2 reconfigure.
+                    camera_controller.stopRepeating();
+                    Log.i(TAG, "RE16_VIDEO_STAGE viewfinderDrainRequested");
+                }
+                try {
+                    local_video_recorder.prepare();
+                } catch (RuntimeException e) {
+                    if (!traceStart) throw e;
+                    throw new IOException("MediaRecorder.prepare", e);
+                }
+                if (traceStart) Log.i(TAG, "RE16_VIDEO_STAGE prepareUs="
+                        + (SystemClock.elapsedRealtimeNanos() / 1000 - prepareUs));
                 if( test_video_ioexception ) {
                     if( MyDebug.LOG )
                         Log.d(TAG, "test_video_ioexception is true");
@@ -6263,7 +6286,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
                 boolean want_photo_video_recording = supportsPhotoVideoRecording() && applicationInterface.usePhotoVideoRecording();
 
+                final long sessionUs = traceStart ? SystemClock.elapsedRealtimeNanos() / 1000 : 0;
                 camera_controller.initVideoRecorderPostPrepare(local_video_recorder, want_photo_video_recording);
+                if (traceStart) Log.i(TAG, "RE16_VIDEO_STAGE sessionUs="
+                        + (SystemClock.elapsedRealtimeNanos() / 1000 - sessionUs));
                 if( test_video_cameracontrollerexception ) {
                     if( MyDebug.LOG )
                         Log.d(TAG, "test_video_cameracontrollerexception is true");
@@ -6274,7 +6300,13 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     Log.d(TAG, "about to start video recorder");
 
                 try {
+                    final long recorderUs = traceStart ? SystemClock.elapsedRealtimeNanos() / 1000 : 0;
                     local_video_recorder.start();
+                    if (traceStart) {
+                        long nowUs = SystemClock.elapsedRealtimeNanos() / 1000;
+                        Log.i(TAG, "RE16_VIDEO_STAGE recorderStartUs=" + (nowUs - recorderUs)
+                                + " totalUs=" + (nowUs - startUs));
+                    }
                     if( test_video_failure ) {
                         if( MyDebug.LOG )
                             Log.d(TAG, "test_video_failure is true");
@@ -6835,6 +6867,12 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     setupBurstMode();
                 }
 
+                if (current_date != null && camera_controller instanceof CameraController2
+                        && ((CameraController2) camera_controller).windowsFastStill()
+                        && !is_video && phase == PHASE_NORMAL) {
+                    Log.i(TAG, "RE16_STILL_UI_READY capturedMs=" + current_date.getTime()
+                            + " queueAccepts=" + applicationInterface.canTakeNewPhoto());
+                }
                 if( MyDebug.LOG )
                     Log.d(TAG, "do we need to take another photo? remaining_repeat_photos: " + remaining_repeat_photos);
                 if( remaining_repeat_photos == -1 || remaining_repeat_photos > 0 ) {

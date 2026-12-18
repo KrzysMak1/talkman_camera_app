@@ -16,7 +16,7 @@ This is not a Microsoft product and not an official Open Camera release. Branch:
 | | |
 |---|---|
 | Package | `org.lineageos.lumiacamera` |
-| Version | `1.56.2-lumia.43` (versionCode 9659) |
+| Version | `1.56.2-lumia.46-re16-e8b` (versionCode 9662) |
 | Android | minSdk 24, targetSdk 36; made for the talkman ROM, other phones are not supported |
 | Licence | GNU GPL v3 or later ([gpl-3.0.txt](gpl-3.0.txt)) |
 

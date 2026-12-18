@@ -61,8 +61,8 @@ final class LumiaArcJpeg {
         }
     }
 
-    static void copyTags(ExifInterface src, ExifInterface dst, int rotation, int flash)
-            throws IllegalAccessException {
+    static void copyTags(ExifInterface src, ExifInterface dst, int rotation, int flash,
+                         long exposureNs, int sensitivity) throws IllegalAccessException {
         for (Field field : ExifInterface.class.getFields()) {
             if (!field.getName().startsWith("TAG_") || field.getType() != String.class) continue;
             String tag = (String) field.get(null);
@@ -89,6 +89,14 @@ final class LumiaArcJpeg {
                 rotation != 0 || srcOrientation == null ? String.valueOf(o) : srcOrientation);
         if (flash >= 0)
             dst.setAttribute(ExifInterface.TAG_FLASH, Integer.toString(flash));
+        if (exposureNs > 0 && sensitivity > 0) {
+            // The donor JPEG can report different AEC values from the RAW we rendered.
+            double seconds = exposureNs / 1e9;
+            dst.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, Double.toString(seconds));
+            long apex = Math.round(-Math.log(seconds) / Math.log(2.0) * 1000000);
+            dst.setAttribute(ExifInterface.TAG_SHUTTER_SPEED_VALUE, apex + "/1000000");
+            dst.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, Integer.toString(sensitivity));
+        }
         dst.setAttribute(ExifInterface.TAG_SOFTWARE, "Aparat Lumia / Windows ARC");
     }
 
@@ -96,11 +104,12 @@ final class LumiaArcJpeg {
      * saveAttributes(). Fresh YuvImage/Bitmap JPEGs have no EXIF thumbnail
      * to cache before serialization. The caller uses saveAttributes() if
      * the dependency's private method is missing or fails. */
-    static byte[] writeExif(ExifInterface src, byte[] encoded, int rotation, int flash) throws Exception {
+    static byte[] writeExif(ExifInterface src, byte[] encoded, int rotation, int flash,
+                            long exposureNs, int sensitivity) throws Exception {
         ByteArrayInputStream pixels = new ByteArrayInputStream(encoded);
         ExifInterface dst = new ExifInterface(pixels);
         if (dst.hasThumbnail()) throw new IOException("unexpected ARC JPEG thumbnail");
-        copyTags(src, dst, rotation, flash);
+        copyTags(src, dst, rotation, flash, exposureNs, sensitivity);
         pixels.reset();
         ByteArrayOutputStream out = new ByteArrayOutputStream(encoded.length + 4096);
         Method writer = ExifInterface.class.getDeclaredMethod(

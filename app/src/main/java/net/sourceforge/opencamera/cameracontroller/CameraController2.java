@@ -267,6 +267,7 @@ public class CameraController2 extends CameraController {
     private boolean lumiaSplitSession() {
         return !lumiaSplitFailed && "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
                 && sessionType == SessionType.SESSIONTYPE_NORMAL
+                && !windowsFastStill
                 && LumiaWindowsArc.flag("persist.debug.lumia.winmodes_stream");
     }
     //private boolean want_raw = true;
@@ -338,6 +339,25 @@ public class CameraController2 extends CameraController {
     private LumiaWindowsArc.BracketFrame[] lumia_capture_plan;
 
     private volatile boolean windowsFlashSchedule;
+    private volatile boolean windowsFastStill;
+    private volatile boolean windowsFastVideo;
+    private volatile boolean windowsStillLsc;
+    private volatile boolean windowsRearStill;
+    // Access under background_camera_lock, tied to the current Camera2 session.
+    private long fastAutoConvergedMs = -1;
+
+    public boolean windowsFastStill() {
+        return windowsFastStill;
+    }
+
+    private boolean recentFastAutoConvergence() {
+        return fastAutoConvergedMs >= 0
+                && SystemClock.elapsedRealtime() - fastAutoConvergedMs <= 250;
+    }
+
+    public boolean windowsFastVideo() {
+        return windowsFastVideo;
+    }
 
     private boolean guardLumiaFlash() {
         return "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
@@ -1536,9 +1556,16 @@ public class CameraController2 extends CameraController {
             this.cameraIdS = manager.getCameraIdList()[cameraId];
             if( MyDebug.LOG )
                 Log.d(TAG, "about to open camera: " + cameraIdS);
+            if ("talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)) {
+                LumiaWindowsArc.queryWindowsFeaturesAsync(features -> {
+                    windowsFlashSchedule = (features & 1) != 0;
+                    windowsFastStill = (features & 2) != 0;
+                    windowsFastVideo = (features & 4) != 0;
+                    windowsStillLsc = (features & 8) != 0;
+                    windowsRearStill = (features & 16) != 0;
+                });
+            }
             manager.openCamera(cameraIdS, myStateCallback, handler);
-            if ("talkman".equals(Build.DEVICE) && "0".equals(cameraIdS))
-                LumiaWindowsArc.queryWindowsFlashAsync(enabled -> windowsFlashSchedule = enabled);
             if( MyDebug.LOG )
                 Log.d(TAG, "open camera request complete");
         }
@@ -5759,6 +5786,7 @@ public class CameraController2 extends CameraController {
                         captureSession = session;
                         extensionSession = eSession;
                         lumiaSession = target;
+                        fastAutoConvergedMs = -1;
                         lumiaViewfinderPaused = false;
                         if (target != LUMIA_SESSION_DEFAULT)
                             Log.i(TAG, "WINMODES_SESSION role="
@@ -5774,6 +5802,9 @@ public class CameraController2 extends CameraController {
                         try {
                             setRepeatingRequest();
                             success = true;
+                            if (windowsFastStill && video_recorder == null)
+                                Log.i(TAG, "RE16_STILL_SESSION shared=" + (target == LUMIA_SESSION_DEFAULT)
+                                        + " raw=" + (imageReaderRaw != null));
                         }
                         catch(CameraAccessException e) {
                             MyDebug.logStackTrace(TAG, "failed to start preview", e);
@@ -6740,6 +6771,16 @@ public class CameraController2 extends CameraController {
                 stillBuilder = camera.createCaptureRequest(previewIsVideoMode ? CameraDevice.TEMPLATE_VIDEO_SNAPSHOT : camera_settings.has_iso ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
                 stillBuilder.setTag(new RequestTagObject(RequestTagType.CAPTURE));
                 camera_settings.setupBuilder(stillBuilder, true);
+                boolean fastStill = windowsFastStill && !previewIsVideoMode
+                        && sessionType == SessionType.SESSIONTYPE_NORMAL
+                        && burst_type == BurstType.BURSTTYPE_NONE && !camera_settings.has_iso;
+                boolean fastAuto = fastStill && lumia_skip_auto_flash && !use_fake_precapture_mode
+                        && "flash_auto".equals(camera_settings.flash_value);
+                if (fastAuto) {
+                    stillBuilder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON);
+                    stillBuilder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF);
+                    Log.i(TAG, "RE16_STILL_FAST flash=auto-not-required");
+                }
                 if( use_fake_precapture_mode && fake_precapture_torch_performed ) {
                     if( MyDebug.LOG )
                         Log.d(TAG, "setting torch for capture");
@@ -6764,11 +6805,35 @@ public class CameraController2 extends CameraController {
                         Log.d(TAG, "CONTROL_ENABLE_ZSL: " + (zsl==null ? "null" : zsl));
                     }
                 }
+                if (windowsRearStill && talkman && "0".equals(cameraIdS)
+                        && !previewIsVideoMode && imageReaderRaw != null && raw_todo
+                        && sessionType == SessionType.SESSIONTYPE_NORMAL && !camera_settings.has_iso
+                        && !(use_fake_precapture_mode && fake_precapture_torch_performed)
+                        && ("flash_off".equals(camera_settings.flash_value)
+                            || ("flash_auto".equals(camera_settings.flash_value)
+                                && lumia_skip_auto_flash && !lumiaFreshFlashStill
+                                && capture_result_ae != null
+                                && capture_result_ae == CaptureResult.CONTROL_AE_STATE_CONVERGED))) {
+                    stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
+                    stillBuilder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+                    stillBuilder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
+                    Log.i(TAG, "RE16_REAR_STILL_REQUEST_APP flash=" + camera_settings.flash_value);
+                }
                 clearPending();
                 // shouldn't add preview surface as a target - no known benefit to doing so
                 stillBuilder.addTarget(imageReader.getSurface());
-                if( imageReaderRaw != null )
+                if (imageReaderRaw != null) {
                     stillBuilder.addTarget(imageReaderRaw.getSurface());
+                    if (windowsStillLsc && !previewIsVideoMode && sessionType == SessionType.SESSIONTYPE_NORMAL) {
+                        Rect active = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+                        Integer cfa = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
+                        if (active != null && active.width() == 5344 && active.height() == 3744
+                                && cfa != null && cfa == CameraMetadata.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG) {
+                            stillBuilder.set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
+                                    CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON);
+                        }
+                    }
+                }
 
                 lumia_fnf_request = null;
                 if( !lumia_order_fnf && net.sourceforge.opencamera.LumiaWindowsArc.fnfActive && !previewIsVideoMode && imageReaderRaw != null && raw_todo &&
@@ -6804,7 +6869,11 @@ public class CameraController2 extends CameraController {
                     // need to stop preview before capture (as done in Camera2Basic; otherwise we get bugs such as flash remaining on after taking a photo with flash)
                     // but don't do this in video mode - if we're taking photo snapshots while video recording, we don't want to pause video!
                     // update: bug with flash may have been device specific (things are fine with Nokia 8)
-                    if( sessionType != SessionType.SESSIONTYPE_EXTENSION )
+                    boolean keepPreview = fastStill && lumiaSession == LUMIA_SESSION_DEFAULT
+                            && (fastAuto || "flash_off".equals(camera_settings.flash_value));
+                    if (keepPreview)
+                        Log.i(TAG, "RE16_STILL_FAST preview=repeating");
+                    if (sessionType != SessionType.SESSIONTYPE_EXTENSION && !keepPreview)
                         captureSession.stopRepeating();
                 }
             }
@@ -8059,7 +8128,8 @@ public class CameraController2 extends CameraController {
                 return;
             }
             try {
-                createCaptureSession(true, null, null, null, false, LUMIA_SESSION_STILL, true);
+                int target = windowsFastStill ? LUMIA_SESSION_DEFAULT : LUMIA_SESSION_STILL;
+                createCaptureSession(true, null, null, null, false, target, true);
             } catch (CameraControllerException first) {
                 lumiaSplitFailed = true;
                 Log.w(TAG, "WINMODES_SESSION_FALLBACK still", first);
@@ -8163,6 +8233,8 @@ public class CameraController2 extends CameraController {
                     // of caution and don't skip the precapture
                     //boolean needs_flash = capture_result_ae != null && capture_result_ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED;
                     boolean needs_flash = capture_result_ae != null && capture_result_ae != CaptureResult.CONTROL_AE_STATE_CONVERGED;
+                    if (windowsFastStill && "flash_auto".equals(camera_settings.flash_value))
+                        needs_flash = !recentFastAutoConvergence();
                     if( lumia_af_flash_suppressed )
                         needs_flash = true; // AE ran without the flash mode during AF; its state says nothing about flash
                     if( camera_settings.flash_value.equals("flash_auto") && !needs_flash ) {
@@ -9505,6 +9577,20 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "has_received_frame now set to true");
             }
 
+            if (windowsFastStill) {
+                synchronized (background_camera_lock) {
+                    if (session == captureSession) {
+                        boolean converged = !previewIsVideoMode && !lumiaViewfinderPaused
+                                && Integer.valueOf(CameraMetadata.CONTROL_CAPTURE_INTENT_PREVIEW)
+                                    .equals(request.get(CaptureRequest.CONTROL_CAPTURE_INTENT))
+                                && Integer.valueOf(CameraMetadata.CONTROL_AE_MODE_ON_AUTO_FLASH)
+                                    .equals(result.get(CaptureResult.CONTROL_AE_MODE))
+                                && Integer.valueOf(CaptureResult.CONTROL_AE_STATE_CONVERGED)
+                                    .equals(result.get(CaptureResult.CONTROL_AE_STATE));
+                        fastAutoConvergedMs = converged ? SystemClock.elapsedRealtime() : -1;
+                    }
+                }
+            }
             updateCachedCaptureResult(result);
             handleFaceDetection(result);
 

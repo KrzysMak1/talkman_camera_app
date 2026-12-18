@@ -1,5 +1,6 @@
 package net.sourceforge.opencamera.cameracontroller;
 
+import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.DngCreator;
 import android.media.Image;
 import android.util.Log;
@@ -35,12 +36,23 @@ public class RawImage {
         return image;
     }
 
+    private boolean usesHalDngMetadata() {
+        // CameraMetadata.getKeys() includes vendor keys present on this result.
+        for (CaptureResult.Key<?> key : captureResult.getKeys()) {
+            if ("org.lineageos.lumia.camera.dngWin".equals(key.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Writes the dng file to the supplied output.
      */
     public void writeImage(OutputStream dngOutput) throws IOException {
         if( MyDebug.LOG )
             Log.d(TAG, "writeImage");
-        if( captureResult != null && cameraId != null && net.sourceforge.opencamera.LumiaWindowsArc.flag("persist.debug.lumia.arc_dng") ) {
+        if( captureResult != null && cameraId != null && net.sourceforge.opencamera.LumiaWindowsArc.flag("persist.debug.lumia.arc_dng")
+                && !usesHalDngMetadata() ) {
             // R19: the Windows DNG (original ARC encoder); null keeps DngCreator
             byte [] windows = net.sourceforge.opencamera.LumiaWindowsArc.windowsDng(image, captureResult, cameraId);
             if( windows != null ) {

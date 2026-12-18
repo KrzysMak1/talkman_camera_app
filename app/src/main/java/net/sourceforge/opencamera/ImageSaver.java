@@ -2241,6 +2241,10 @@ public class ImageSaver extends Thread {
             main_activity.getPreview().showToast(null, R.string.failed_to_save_photo);
         }
 
+        if (success && (picFile != null || saveUri != null)
+                && applicationInterface.fastStillTiming() && !request.image_capture_intent) {
+            Log.i(TAG, "RE16_STILL_FILE_READY capturedMs=" + request.current_date.getTime());
+        }
         // I have received crashes where camera_controller was null - could perhaps happen if this thread was running just as the camera is closing?
         if( success && main_activity.getPreview().getCameraController() != null && update_thumbnail ) {
             // update thumbnail - this should be done after restarting preview, so that the preview is started asap
