@@ -416,6 +416,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      * switches back to continuous mode.
      */
     private int shotGeneration;
+    private final net.sourceforge.opencamera.cameracontroller.LumiaFocusShot focus_shot =
+            new net.sourceforge.opencamera.cameracontroller.LumiaFocusShot(); // the photo waiting for autoFocus()
 
     private void checkShotReady(int generation, int remaining) {
         if (!LumiaWindowsArc.timing() || generation != shotGeneration || app_is_paused
@@ -1475,6 +1477,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             debug_time = System.currentTimeMillis();
         }
         removePendingContinuousFocusReset();
+        focus_shot.drop(); // before anything below can cancel the autofocus
         ring_buffer.flush(); // so we flush e.g. when switching cameras
         has_focus_area = false;
         focus_area_time = -1;
@@ -1621,6 +1624,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
         }
         this.phase = PHASE_NORMAL;
+        focus_shot.drop();
+        synchronized( this ) {
+            take_photo_after_autofocus = false;
+        }
         //this.is_preview_started = false;
         this.preview_started_state = PREVIEW_NOT_STARTED;
         if( MyDebug.LOG ) {
@@ -6660,7 +6667,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
         else if( camera_controller.focusIsContinuous() ) {
             boolean optimise_for_latency = applicationInterface.optimiseFocusForLatency();
-            if( optimise_for_latency ) {
+            boolean shutter_wait = !is_video && !continuous_fast_burst && camera_controller instanceof CameraController2
+                    && ((CameraController2)camera_controller).lumiaShutterWaitStart();
+            if( optimise_for_latency && !shutter_wait ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "take photo under continuous focus mode [optimise for latency]");
                 takePhotoWhenFocused(continuous_fast_burst);
@@ -6668,6 +6677,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             else {
                 if( MyDebug.LOG )
                     Log.d(TAG, "call autofocus for continuous focus mode [optimise for quality]");
+                final int shot = focus_shot.begin();
                 // we call via autoFocus(), to avoid risk of taking photo while the continuous focus is focusing - risk of blurred photo, also sometimes get bug in such situations where we end of repeatedly focusing
                 // this is the case even if skip_autofocus is true (as we still can't guarantee that continuous focusing might be occurring)
                 // note: if the user touches to focus in continuous mode, we camera controller may be in auto focus mode, so we should only enter this codepath if the camera_controller is in continuous focus mode
@@ -6676,10 +6686,12 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     public void onAutoFocus(boolean success) {
                         if( MyDebug.LOG )
                             Log.d(TAG, "continuous mode autofocus complete: " + success);
-                        takePhotoWhenFocused(continuous_fast_burst);
+                        if( focus_shot.claim(shot) )
+                            takePhotoWhenFocused(continuous_fast_burst);
                     }
                 };
                 camera_controller.autoFocus(autoFocusCallback, true);
+                startFocusWatchdog(shot);
             }
         }
         else if( (skip_autofocus || this.recentlyFocused()) && !lumia_refocus ) {
@@ -6716,11 +6728,14 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 camera_controller.setCaptureFollowAutofocusHint(true);
             }
             else {
+                final int shot = focus_shot.begin();
                 CameraController.AutoFocusCallback autoFocusCallback = new CameraController.AutoFocusCallback() {
                     @Override
                     public void onAutoFocus(boolean success) {
                         if( MyDebug.LOG )
                             Log.d(TAG, "autofocus complete: " + success);
+                        if( !focus_shot.claim(shot) )
+                            return;
                         ensureFlashCorrect(); // need to call this in case user takes picture before startup focus completes!
                         if( lumia_refocus && !success )
                             showToast(null, "Nie udało się potwierdzić ostrości. Ustabilizuj telefon i wybierz wyraźny szczegół.", false);
@@ -6737,6 +6752,21 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         else {
             takePhotoWhenFocused(continuous_fast_burst);
         }
+    }
+
+    /** In continuous focus mode the autofocus callback depends on new result frames: if none arrive, cancel
+     *  the autofocus, which calls the callback, so the photo is still taken.
+     */
+    private void startFocusWatchdog(final int shot) {
+        if( !(camera_controller instanceof CameraController2) )
+            return;
+        long delay = ((CameraController2)camera_controller).autoFocusLimitMs() + 1000;
+        reset_continuous_focus_handler.postDelayed(() -> {
+            if( focus_shot.isWaiting(shot) && phase == PHASE_TAKING_PHOTO && !app_is_paused && camera_controller != null ) {
+                Log.w(TAG, "no autofocus result, cancel autofocus and take the photo");
+                camera_controller.cancelAutoFocus();
+            }
+        }, delay);
     }
 
     /** Should be called when taking a photo immediately after an autofocus.

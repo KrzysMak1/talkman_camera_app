@@ -218,6 +218,10 @@ public class CameraController2 extends CameraController {
     private MeteringRectangle lumia_face_region;
     private long lumia_face_region_time; // LED lit only for the AF scan (focus light "auto", no flash photo)
     private boolean capture_follows_autofocus_hint;
+    // shutter wait (persist.debug.lumia.shutterwait)
+    private volatile long lumiaShutterWaitNs; // time of the press while a photo waits for AF, else 0
+    private volatile Integer lumiaAfState; // AF state of the latest result
+    private volatile long lumiaAfStateNs;
     private boolean ready_for_capture;
     private FaceDetectionListener face_detection_listener;
     private int last_faces_detected = -1;
@@ -969,6 +973,65 @@ public class CameraController2 extends CameraController {
                 && "flash_off".equals(camera_settings.flash_value)
                 && (LumiaWindowsArc.fastShot() || android.preference.PreferenceManager
                     .getDefaultSharedPreferences(context).getBoolean("lumia_fastshot", false));
+    }
+
+    private boolean lumiaFlashAf() {
+        String flash = camera_settings.flash_value;
+        return flash != null && !flash.equals("flash_off") && !flash.contains("torch") && !flash.contains("frontscreen");
+    }
+
+    /** Takes the pending autofocus callback, so that it can only be called once. Call it without the lock. */
+    private AutoFocusCallback takeAutofocusCallback(Integer af_state, boolean cancelled) {
+        synchronized( background_camera_lock ) {
+            AutoFocusCallback cb = autofocus_cb;
+            autofocus_cb = null;
+            autofocus_time_ms = -1;
+            capture_follows_autofocus_hint = false;
+            if( cb != null && lumiaShutterWaitNs != 0 ) {
+                Log.i(TAG, "LUMIA_SHUTTER_WAIT waitedMs=" + (System.nanoTime()-lumiaShutterWaitNs)/1000000 + " af=" + af_state
+                        + " reason=" + (cancelled ? "cancelled" : LumiaShutterWait.stable(af_state) ? "focused" : "timeout"));
+            }
+            lumiaShutterWaitNs = 0;
+            return cb;
+        }
+    }
+
+    /** Call before autoFocus(cb, true) for a still photo in continuous focus mode. If true, the AF is not
+     *  stable: the next autoFocus() waits for it (see LumiaShutterWait).
+     */
+    public boolean lumiaShutterWaitStart() {
+        synchronized( background_camera_lock ) {
+            lumiaShutterWaitNs = 0;
+            if( !"talkman".equals(Build.DEVICE) || !"0".equals(cameraIdS) || previewIsVideoMode
+                    || sessionType != SessionType.SESSIONTYPE_NORMAL || burst_type == BurstType.BURSTTYPE_CONTINUOUS
+                    || !hasCaptureSession() )
+                return false;
+            Integer focus_mode = previewBuilder.get(CaptureRequest.CONTROL_AF_MODE);
+            if( focus_mode == null || focus_mode != CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                    || !LumiaWindowsArc.flag("persist.debug.lumia.shutterwait") )
+                return false;
+            long now = System.nanoTime();
+            if( LumiaShutterWait.stable(lumiaAfState) && now - lumiaAfStateNs <= 250000000L )
+                return false;
+            if( zslHistory != null ) {
+                // the frame selected at the press may be blurred: take a fresh one
+                if( zslTime == 0 )
+                    zslPress(0); // reserve now, so takePicture() doesn't select an old frame later
+                if( zslSelected != null )
+                    zslSelected.raw.close();
+                zslSelected = null;
+            }
+            lumiaShutterWaitNs = now;
+            return true;
+        }
+    }
+
+    /** The longest time the current autoFocus() waits for a result before calling the callback. */
+    public long autoFocusLimitMs() {
+        synchronized( background_camera_lock ) {
+            long limit = lumiaFlashAf() || lumiaLongAf ? lumia_flash_autofocus_timeout_c : autofocus_timeout_c;
+            return lumiaShutterWaitNs != 0 ? Math.max(limit, LumiaShutterWait.SCAN_LIMIT_MS) : limit;
+        }
     }
 
     // W10. Keep the framework's still RAW/JPEG pair intact for fallback.
@@ -6701,6 +6764,8 @@ public class CameraController2 extends CameraController {
             lumiaLongAf = "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
                     && net.sourceforge.opencamera.LumiaWindowsArc.flag("persist.debug.lumia.af_wait");
             fake_precapture_torch_focus_performed = false;
+            if( !capture_follows_autofocus_hint )
+                lumiaShutterWaitNs = 0;
             if( !hasCaptureSession() ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "no camera or capture session");
@@ -6888,6 +6953,20 @@ public class CameraController2 extends CameraController {
     public void cancelAutoFocus() {
         if( MyDebug.LOG )
             Log.d(TAG, "cancelAutoFocus");
+        AutoFocusCallback push_autofocus_cb = null;
+        synchronized( background_camera_lock ) {
+            // a photo waits for this callback: it must still be called, else the photo is lost
+            if( capture_follows_autofocus_hint && autofocus_cb != null )
+                push_autofocus_cb = takeAutofocusCallback(lumiaAfState, true);
+            cancelAutoFocusLocked();
+        }
+        if( push_autofocus_cb != null ) {
+            // should call callbacks without a lock
+            push_autofocus_cb.onAutoFocus(false);
+        }
+    }
+
+    private void cancelAutoFocusLocked() {
         synchronized( background_camera_lock ) {
             if( !hasCaptureSession() ) {
                 if( MyDebug.LOG )
@@ -7017,6 +7096,21 @@ public class CameraController2 extends CameraController {
         return true;
     }
 
+    /** The photo can't be taken as there is no capture session. Returns the error callback to call (without
+     *  the lock) so the app doesn't wait for the photo forever, or null if the camera is closed or closing.
+     */
+    private ErrorCallback failPictureNoSession() {
+        if( camera == null || app_is_paused )
+            return null;
+        if (lumia_order_fnf) LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
+        ErrorCallback error = take_picture_error_cb;
+        jpeg_todo = false;
+        raw_todo = false;
+        picture_cb = null;
+        take_picture_error_cb = null;
+        return error;
+    }
+
     private void takePictureAfterPrecapture() {
         if( MyDebug.LOG )
             Log.d(TAG, "takePictureAfterPrecapture");
@@ -7044,16 +7138,18 @@ public class CameraController2 extends CameraController {
             if (plan != null) {
                 boolean lowLight = selected != null && selected.mode == 9;
                 synchronized( background_camera_lock ) {
-                    if (!hasCaptureSession()) return;
-                    lumia_saved_burst_type = burst_type;
-                    lumia_saved_expo_n = expo_bracketing_n_images;
-                    burst_type = BurstType.BURSTTYPE_EXPO;
-                    expo_bracketing_n_images = plan.length;
-                    lumia_auto_hdr_capture = true;
-                    LumiaWindowsArc.autoHdrCapture = !lowLight;
-                    if (selected != null) lumia_capture_plan = plan;
-                    else LumiaWindowsArc.pendingAutoPlan = plan;
-                    if (lowLight) LumiaWindowsArc.lowLightFrames = plan;
+                    // without a session, go on: the code below reports the error
+                    if (hasCaptureSession()) {
+                        lumia_saved_burst_type = burst_type;
+                        lumia_saved_expo_n = expo_bracketing_n_images;
+                        burst_type = BurstType.BURSTTYPE_EXPO;
+                        expo_bracketing_n_images = plan.length;
+                        lumia_auto_hdr_capture = true;
+                        LumiaWindowsArc.autoHdrCapture = !lowLight;
+                        if (selected != null) lumia_capture_plan = plan;
+                        else LumiaWindowsArc.pendingAutoPlan = plan;
+                        if (lowLight) LumiaWindowsArc.lowLightFrames = plan;
+                    }
                 }
             }
         }
@@ -7089,9 +7185,10 @@ public class CameraController2 extends CameraController {
             if( !hasCaptureSession() ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "no camera or capture session");
-                return;
+                ok = false;
+                push_take_picture_error_cb = failPictureNoSession();
             }
-            try {
+            else try {
                 if( MyDebug.LOG ) {
                     if( imageReaderRaw != null ) {
                         Log.d(TAG, "imageReaderRaw: " + imageReaderRaw);
@@ -7250,9 +7347,10 @@ public class CameraController2 extends CameraController {
                 if( !hasCaptureSession() ) {
                     if( MyDebug.LOG )
                         Log.d(TAG, "no camera or capture session");
-                    return;
+                    ok = false;
+                    push_take_picture_error_cb = failPictureNoSession();
                 }
-                if( test_release_during_photo ) {
+                else if( test_release_during_photo ) {
                     final Activity activity = (Activity)context;
                     activity.runOnUiThread(new Runnable() {
                         @Override
@@ -7269,7 +7367,7 @@ public class CameraController2 extends CameraController {
                         MyDebug.logStackTrace(TAG, "InterruptedException from sleep", e);
                     }
                 }
-                try {
+                if( ok ) try {
                     if( MyDebug.LOG )
                         Log.d(TAG, "capture with stillBuilder");
                     //pending_request_when_ready = stillBuilder.build();
@@ -9158,13 +9256,17 @@ public class CameraController2 extends CameraController {
             /* Lumia: with the flash enabled the native AEC runs an LED-assisted AF scan (4-5 s in
              * the dark at 15 fps) and drops any precapture trigger sent during it; let that AF
              * finish before the precapture so the pre-flash runs. */
-            String lumia_flash = camera_settings.flash_value;
-            boolean lumia_flash_af = lumia_flash != null && !lumia_flash.equals("flash_off") && !lumia_flash.contains("torch") && !lumia_flash.contains("frontscreen");
+            boolean lumia_flash_af = lumiaFlashAf();
             long lumia_af_timeout = lumia_flash_af || lumiaLongAf ? lumia_flash_autofocus_timeout_c : autofocus_timeout_c;
             boolean autofocus_timeout = autofocus_time_ms != -1 && System.currentTimeMillis() > autofocus_time_ms + lumia_af_timeout;
             if( MyDebug.LOG && autofocus_timeout )
                 Log.d(TAG, "autofocus timeout!");
-            if( af_state != null && af_state == CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN && !autofocus_timeout ) {
+            boolean wait_for_af = af_state != null && af_state == CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN && !autofocus_timeout;
+            long shutter_wait_ns = lumiaShutterWaitNs;
+            if( shutter_wait_ns != 0 && autofocus_cb != null )
+                wait_for_af = LumiaShutterWait.shouldWait(af_state, (System.nanoTime()-shutter_wait_ns)/1000000,
+                        lumia_flash_af || lumiaLongAf ? lumia_flash_autofocus_timeout_c : 0);
+            if( wait_for_af ) {
                 /*if( MyDebug.LOG )
                     Log.d(TAG, "not ready for capture: " + af_state);*/
                 ready_for_capture = false;
@@ -9193,10 +9295,9 @@ public class CameraController2 extends CameraController {
                         if( af_state == null ) {
                             test_af_state_null_focus++;
                         }
-                        autofocus_cb.onAutoFocus(focus_success);
-                        autofocus_cb = null;
-                        autofocus_time_ms = -1;
-                        capture_follows_autofocus_hint = false;
+                        AutoFocusCallback cb = takeAutofocusCallback(af_state, false);
+                        if( cb != null )
+                            cb.onAutoFocus(focus_success);
                     }
                 }
             }
@@ -9232,12 +9333,9 @@ public class CameraController2 extends CameraController {
                     }
                     state = STATE_NORMAL;
                     precapture_state_change_time_ms = -1;
-                    if( autofocus_cb != null ) {
-                        autofocus_cb.onAutoFocus(false);
-                        autofocus_cb = null;
-                    }
-                    autofocus_time_ms = -1;
-                    capture_follows_autofocus_hint = false;
+                    AutoFocusCallback cb = takeAutofocusCallback(af_state, false);
+                    if( cb != null )
+                        cb.onAutoFocus(false);
                 }
                 else if( af_state != last_af_state || autofocus_timeout ) {
                     // check for autofocus completing
@@ -9303,12 +9401,9 @@ public class CameraController2 extends CameraController {
                                 MyDebug.logStackTrace(TAG, "failed to turn off the focus light", e);
                             }
                         }
-                        if( autofocus_cb != null ) {
-                            autofocus_cb.onAutoFocus(focus_success);
-                            autofocus_cb = null;
-                        }
-                        autofocus_time_ms = -1;
-                        capture_follows_autofocus_hint = false;
+                        AutoFocusCallback cb = takeAutofocusCallback(af_state, false);
+                        if( cb != null )
+                            cb.onAutoFocus(focus_success);
                     }
                 }
             }
@@ -9526,6 +9621,8 @@ public class CameraController2 extends CameraController {
                 debug_time = System.currentTimeMillis();
             }*/
             last_process_frame_number = result.getFrameNumber();
+            lumiaAfState = result.get(CaptureResult.CONTROL_AF_STATE);
+            lumiaAfStateNs = System.nanoTime();
             fastFocusedNs = stableForStill(result.get(CaptureResult.CONTROL_AF_STATE),
                     result.get(CaptureResult.CONTROL_AE_STATE), result.get(CaptureResult.CONTROL_AF_MODE),
                     request.get(CaptureRequest.FLASH_MODE), request.get(CaptureRequest.CONTROL_AE_MODE))
