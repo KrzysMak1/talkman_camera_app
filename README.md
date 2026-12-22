@@ -9,9 +9,12 @@ It is a fork of **[Open Camera](https://opencamera.org.uk) 1.56.2** by Mark Harm
 ("Update for release."); the full upstream history is kept and our changes are the commits on top.
 This is not a Microsoft product and not an official Open Camera release. Branch: **`talkman`**.
 
-> **Work in progress.** The current build (1.56.2-lumia.43) reads the Windows fonts, sounds and
-> icons from the ROM instead of carrying them (see below). This version is **not yet tested on a
-> phone**; the previous build with the same features was used on one RM-1104.
+> **Work in progress.** State of this page: 22 December 2026. The app is made for one phone and one
+> ROM. Build 9665 was used on one RM-1104. The current source, build 9668, is **not yet tested on a
+> phone**.
+
+**Quick links:** [features](#what-this-fork-changes) · [status](#status) · [switches](#switches-for-testing) ·
+[build](#build) · [ROM](https://github.com/KrzysMak1/android_device_msft_talkman)
 
 | | |
 |---|---|
@@ -39,6 +42,53 @@ This is not a Microsoft product and not an official Open Camera release. Branch:
   that are not ported yet are shown as inactive.
 - Polish translation updates. Older development notes (Polish, 18.1 era):
   [README-LUMIA.md](README-LUMIA.md).
+
+## Status
+
+| Part | State |
+|---|---|
+| Photos with both cameras, RAW/DNG, 1080p video | works on the phone |
+| Rich Capture (ARC) | works; about 7 s from the shutter to the saved file with the ROM's `arcworker` switch |
+| Continuous and touch autofocus | works; the quality depends on the ROM's autofocus switches |
+| Shutter pressed while the camera is still focusing | known bug: a blurred photo, or no photo until the app is closed. A fix is in the code, see below; not tested on a phone |
+| Flash | simple on / off; the Windows three-LED photo flash gives no light yet (kernel side) |
+| ZSL and "fast photo" | in the code, off by default, not tested on a phone |
+| Options marked inactive in the settings | not ported yet |
+
+**The shutter fix.** A photo that waits for focus is no longer lost when something cancels the focusing.
+This part is always on. Waiting for a running focus scan, up to 3 seconds, is a separate switch and
+off by default (`persist.debug.lumia.shutterwait`). It is not checked against Windows. Burst
+photos can still get stuck if the camera session is lost at the same moment.
+
+## Switches for testing
+
+Most users do not need them. They are system properties, set with `adb shell setprop <name> 1`; close and
+reopen the camera afterwards.
+
+| Property | Purpose |
+|---|---|
+| `persist.debug.lumia.shutterwait` | wait for a running focus scan before the photo |
+| `persist.debug.lumia.af_wait` | allow a longer focus time before the photo |
+| `persist.debug.lumia.winmodes_stream` | separate viewfinder and photo sessions for the native Windows sensor modes; needs the matching ROM setting |
+| `persist.debug.lumia.flash_trace` | extra flash logs |
+
+Image quality switches belong to the ROM and are listed in the
+[device repository](https://github.com/KrzysMak1/android_device_msft_talkman#camera-switches).
+
+## Where things are
+
+All paths are under `app/src/main/java/net/sourceforge/opencamera/`.
+
+| Path | Content |
+|---|---|
+| `cameracontroller/CameraController2.java` | Camera2 control: focus, flash, sessions, ZSL |
+| `preview/Preview.java` | viewfinder and the shutter sequence |
+| `LumiaWindowsArc.java` | link to the Rich Capture service of the ROM |
+| `lumiaui/` | the Windows Phone style interface |
+| `LumiaLivingImage.java`, `LumiaLivingViewerActivity.java` | Living Images |
+| `ImageSaver.java`, `LumiaExifIso.java`, `LumiaGeotag.java` | saving and EXIF |
+
+Unit tests are in `app/src/test/`: `./gradlew testDebugUnitTest`.
 
 ## Windows assets are not in this repository
 
@@ -76,6 +126,11 @@ The result is `app/build/outputs/apk/release/app-release-unsigned.apk`. Sign it 
 (`apksigner`); the project contains no signing configuration or keys. Android only installs an
 update signed with the same key as the installed app. The first build downloads the Gradle
 dependencies.
+
+> **Own key:** the ROM recognises the camera app by its certificate
+> (`sepolicy/mac_permissions.xml` in the device repository). An app signed with another key is treated
+> as an ordinary app and cannot use Rich Capture when SELinux is enforcing. Put your own certificate there
+> if you build the app yourself.
 
 The device tree ships the built app as `apps/lumiacamera/AparatLumia.apk`
 ([android_device_msft_talkman](https://github.com/KrzysMak1/android_device_msft_talkman), branch
