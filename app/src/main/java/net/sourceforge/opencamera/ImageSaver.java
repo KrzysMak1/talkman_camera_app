@@ -1890,6 +1890,112 @@ public class ImageSaver extends Thread {
      *                                  been rotated to account for Exif orientation tags in the data.
      */
     @SuppressLint("SimpleDateFormat")
+    // Publish a complete native MediaStore photo first. Never truncate the visible file.
+    private static final java.util.concurrent.atomic.AtomicInteger arcJobs =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.ExecutorService arcSaver =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static volatile int budget = 1;
+
+    static boolean arcQueueFull(int pending) {
+        return LumiaWindowsArc.backgroundEnabled() && arcJobs.get()+pending >= budget;
+    }
+
+    private static boolean claimSlot(int limit) {
+        budget = Math.max(1, Math.min(2,limit));
+        for (;;) {
+            int n=arcJobs.get();
+            if (n>=limit || n>=2) return false;
+            if (arcJobs.compareAndSet(n,n+1)) return true;
+        }
+    }
+
+    private static File publishedFile(android.content.Context ctx, Uri uri) throws IOException {
+        String[] columns = {MediaStore.Images.Media.DATA, MediaStore.Images.Media.IS_PENDING,
+                MediaStore.Images.Media.OWNER_PACKAGE_NAME};
+        try (android.database.Cursor c=ctx.getContentResolver().query(uri,columns,null,null,null)) {
+            if (c==null || !c.moveToFirst() || c.isNull(0) || c.getInt(1)!=0
+                    || !ctx.getPackageName().equals(c.getString(2))) throw new IOException("unpublished");
+            return new File(c.getString(0)).getCanonicalFile();
+        }
+    }
+
+    private static byte[] digest(File file) throws Exception {
+        return digest(new java.io.FileInputStream(file));
+    }
+
+    private static byte[] digest(InputStream source) throws Exception {
+        try (InputStream in=source) {
+            java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf=new byte[65536];
+            for (int n; (n=in.read(buf))!=-1;) md.update(buf,0,n);
+            return md.digest();
+        }
+    }
+
+    private static void replacePhoto(android.content.Context ctx, Uri uri, Request request,
+                                     byte[] original, File file, byte[] snapshot) throws Exception {
+        if (LumiaWindowsArc.backgroundLimit()==0) return;
+        byte[] rendered=LumiaWindowsArc.process(ctx, original);
+        if (rendered==original) return;
+        File tmp=File.createTempFile(".arc-", ".jpg", file.getParentFile());
+        try {
+            try (FileOutputStream stream=new FileOutputStream(tmp)) {
+                stream.write(LumiaExifIso.apply(rendered));
+            }
+            ExifHandler.updateExif(ctx, request, tmp, null);
+            try (java.io.RandomAccessFile f=new java.io.RandomAccessFile(tmp,"rw")) {
+                f.getFD().sync();
+            }
+            if (!file.equals(publishedFile(ctx,uri)) || !java.util.Arrays.equals(snapshot,digest(file)))
+                throw new IOException("photo moved or edited");
+            android.system.Os.rename(tmp.getPath(),file.getPath());
+            LumiaWindowsArc.mark("file_arc");
+            android.media.MediaScannerConnection.scanFile(ctx,new String[]{file.getPath()},
+                    new String[]{"image/jpeg"},null);
+            ctx.getContentResolver().notifyChange(uri,null);
+        } finally {
+            if (tmp.exists() && !tmp.delete()) Log.w(TAG,"ARC temporary file left");
+        }
+    }
+
+    private void arcJobFinished() {
+        arcJobs.decrementAndGet();
+        main_activity.runOnUiThread(() -> {
+            if (main_activity.isDestroyed()) return;
+            main_activity.imageQueueChanged();
+            if (arcJobs.get()==0) main_activity.savingImage(false);
+        });
+    }
+
+    private void finishPhoto(Uri uri, Request request, byte[] original, byte[] snapshot) {
+        final android.content.Context ctx=main_activity.getApplicationContext();
+        boolean queued=false;
+        try {
+            if (uri==null || snapshot==null) return;
+            final File file=publishedFile(ctx,uri);
+            LumiaWindowsArc.mark("background_start");
+            arcSaver.execute(() -> {
+                try {
+                    replacePhoto(ctx,uri,request,original,file,snapshot);
+                } catch (Exception | OutOfMemoryError e) {
+                    Log.w(TAG,"ARC background failed",e);
+                } finally {
+                    LumiaWindowsArc.discard(original);
+                    arcJobFinished();
+                }
+            });
+            queued=true;
+        } catch (Exception | OutOfMemoryError e) {
+            Log.w(TAG,"ARC background unavailable",e);
+        } finally {
+            if (!queued) {
+                LumiaWindowsArc.discard(original);
+                arcJobFinished();
+            }
+        }
+    }
+
     private boolean saveSingleImageNow(final Request request, byte [] data, Bitmap bitmap, String filename_suffix, boolean update_thumbnail, boolean share_image, boolean ignore_raw_only, boolean ignore_exif_orientation) {
         if( MyDebug.LOG )
             Log.d(TAG, "saveSingleImageNow");
@@ -1910,7 +2016,22 @@ public class ImageSaver extends Thread {
         byte [] lumia_nar = LumiaRichNar.take(data); // Rich Capture archive of this photo (HDR path), saved after the photo
         // Lumia: original Windows ARC image of the same capture (background, falls back to this JPEG)
         Long lumia_living = LumiaLivingImage.take(data);
-        data = LumiaWindowsArc.process(main_activity, data);
+        final boolean background = LumiaWindowsArc.backgroundEnabled() && LumiaWindowsArc.tagged(data)
+                && !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive
+                && !LumiaLivingImage.wanted
+                && lumia_nar==null && lumia_living==null && bitmap==null && !request.image_capture_intent
+                && request.process_type==Request.ProcessType.NORMAL && request.jpeg_images.size()==1
+                && request.image_format==Request.ImageFormat.STD && !request.do_auto_stabilise && !request.mirror
+                && request.remove_device_exif==Request.RemoveDeviceExif.OFF
+                && !"preference_stamp_yes".equals(request.preference_stamp) && request.preference_textstamp.isEmpty()
+                && MainActivity.useScopedStorage() && !main_activity.getStorageUtils().isUsingSAF()
+                && main_activity.getApplicationInterface().getRawPref()==net.sourceforge.opencamera.preview.ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY
+                && claimSlot(LumiaWindowsArc.backgroundLimit());
+        final byte[] pendingArc = background ? data : null;
+        Uri published = null;
+        byte[] pendingDigest=null;
+        try {
+        data = background ? data.clone() : LumiaWindowsArc.process(main_activity, data);
         // Lumia: EXIF ISO rounded to the standard 1/3-stop value like Windows (in place, before the Living Image package)
         data = LumiaExifIso.apply(data);
         // Lumia Living Image: the second before the shutter, packaged like the Windows Lumia Camera
@@ -2200,6 +2321,14 @@ public class ImageSaver extends Thread {
                     if( use_media_store ) {
                         if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ) {
                             contentValues.clear();
+                            if (background) {
+                                // Snapshot the exact, EXIF-complete native bytes before other apps can edit them.
+                                try {
+                                    pendingDigest=digest(main_activity.getContentResolver().openInputStream(saveUri));
+                                } catch (Exception | OutOfMemoryError e) {
+                                    Log.w(TAG,"ARC unavailable, publishing native image",e);
+                                }
+                            }
                             contentValues.put(MediaStore.Images.Media.IS_PENDING, 0);
                             main_activity.getContentResolver().update(saveUri, contentValues, null, null);
                         }
@@ -2241,6 +2370,10 @@ public class ImageSaver extends Thread {
             main_activity.getPreview().showToast(null, R.string.failed_to_save_photo);
         }
 
+        if (success && (picFile!=null || saveUri!=null)) {
+            LumiaWindowsArc.mark("file_ready");
+            if (background && use_media_store) published=saveUri;
+        }
         if (success && (picFile != null || saveUri != null)
                 && applicationInterface.fastStillTiming() && !request.image_capture_intent) {
             Log.i(TAG, "RE16_STILL_FILE_READY capturedMs=" + request.current_date.getTime());
@@ -2310,6 +2443,7 @@ public class ImageSaver extends Thread {
                 main_activity.runOnUiThread(new Runnable() {
                     public void run() {
                         applicationInterface.updateThumbnail(thumbnail_f, false);
+                        if (background) LumiaWindowsArc.mark("thumbnail_native");
                     }
                 });
                 if( MyDebug.LOG ) {
@@ -2324,12 +2458,15 @@ public class ImageSaver extends Thread {
 
         System.gc();
 
-        main_activity.savingImage(false);
+        if (!background) main_activity.savingImage(false);
 
         if( MyDebug.LOG ) {
             Log.d(TAG, "Save single image performance: total time: " + (System.currentTimeMillis() - time_s));
         }
         return success;
+        } finally {
+            if (background) finishPhoto(published,request,pendingArc,pendingDigest);
+        }
     }
 
     private void savePanoramaBitmap(Bitmap bitmap, Bitmap.CompressFormat compress_format, int quality, int n_pics, OutputStream outputStream) throws IOException {

@@ -16,7 +16,7 @@ This is not a Microsoft product and not an official Open Camera release. Branch:
 | | |
 |---|---|
 | Package | `org.lineageos.lumiacamera` |
-| Version | `1.56.2-lumia.46-re16-e8b` (versionCode 9662) |
+| Version | `1.56.2-lumia.52-re16-w12` (versionCode 9668) |
 | Android | minSdk 24, targetSdk 36; made for the talkman ROM, other phones are not supported |
 | Licence | GNU GPL v3 or later ([gpl-3.0.txt](gpl-3.0.txt)) |
 
@@ -31,6 +31,10 @@ This is not a Microsoft product and not an official Open Camera release. Branch:
   button, Pro dials, settings screens, timer, panorama guidance, video trimming, review and Living
   Image viewers.
 - Rich Capture / ARC / Living Image / bracketing helpers, geotagging and EXIF fixes.
+- Optional ZSL for Windows ARC stills and optional "fast photo" (skips refocusing when AF and AE
+  are already stable). Both are off by default and ZSL needs support from the ROM.
+- ROM-controlled speed-ups, off by default: saving the native photo first and replacing it with the
+  processed one in the background, and shot timing logs.
 - A catalogue of the Windows camera options (`app/src/main/assets/lumia_features.json`); options
   that are not ported yet are shown as inactive.
 - Polish translation updates. Older development notes (Polish, 18.1 era):

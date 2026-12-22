@@ -195,6 +195,13 @@ public final class WinSettingsActivity extends Activity {
                 first = false;
             }
         }
+        panel.toggle("Szybkie zdjęcie", "Pomiń ponowne ostrzenie przy stabilnym AF i AE bez lampy",
+                WinSettingsView.CONTROL_GAP, prefs.getBoolean("lumia_fastshot", false),
+                on(), off(), (button, enabled) -> prefs.edit().putBoolean("lumia_fastshot", enabled).apply());
+        String zsl = net.sourceforge.opencamera.LumiaWindowsArc.PREF_ZSL;
+        panel.toggle("ZSL (Windows ARC)", "Standard · JPEG · 1× · bez lampy",
+                WinSettingsView.CONTROL_GAP, prefs.getBoolean(zsl, false),
+                on(), off(), (button, enabled) -> prefs.edit().putBoolean(zsl, enabled).apply());
         panel.toggle(getString(R.string.lumia_settings_windows_interface), null,
                 WinSettingsView.CONTROL_GAP, "windows".equals(prefs.getString(UI, "windows")),
                 on(), off(), (button, enabled) -> prefs.edit()

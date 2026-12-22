@@ -657,7 +657,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
     private int getSaveImageQualityPref() {
         if( MyDebug.LOG )
             Log.d(TAG, "getSaveImageQualityPref");
-        String image_quality_s = sharedPreferences.getString(PreferenceKeys.QualityPreferenceKey, "90");
+        String image_quality_s = sharedPreferences.getString(PreferenceKeys.QualityPreferenceKey, "95");
         int image_quality;
         try {
             image_quality = Integer.parseInt(image_quality_s);
@@ -665,7 +665,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         catch(NumberFormatException exception) {
             if( MyDebug.LOG )
                 Log.e(TAG, "image_quality_s invalid format: " + image_quality_s);
-            image_quality = 90;
+            image_quality = 95;
         }
         if( isRawOnly() ) {
             // if raw only mode, we can set a lower quality for the JPEG, as it isn't going to be saved - only used for
@@ -1459,6 +1459,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         // even if the queue isn't full, we may apply additional limits
         int n_images_to_save = imageSaver.getNImagesToSave();
         PhotoMode photo_mode = getPhotoMode();
+        if (photo_mode==PhotoMode.Standard && !main_activity.getPreview().isVideo()
+                && ImageSaver.arcQueueFull(n_images_to_save)) return false;
         if( photo_mode == PhotoMode.FastBurst || photo_mode == PhotoMode.Panorama ) {
             // only allow one fast burst at a time, so require queue to be empty
             if( n_images_to_save > 0 ) {
@@ -3832,7 +3834,9 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
         List<byte []> images = new ArrayList<>();
         images.add(data);
-        if( lumiaArcWantsRaw() && n_capture_images == 1 && getPhotoMode() == PhotoMode.Standard )
+        CameraController current = main_activity.getPreview().getCameraController();
+        if( lumiaArcWantsRaw() && n_capture_images == 1 && getPhotoMode() == PhotoMode.Standard
+                && !(current instanceof CameraController2 && ((CameraController2)current).singleHalJpeg()) )
             LumiaWindowsArc.tagJpeg(data);
         if( LumiaLivingImage.wanted && n_capture_images == 1 )
             LumiaLivingImage.tagJpeg(data);
@@ -3909,8 +3913,12 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             Log.d(TAG, "n_capture_images_raw is now " + n_capture_images_raw);
 
         if( lumiaArcWantsRaw() && getPhotoMode() == PhotoMode.Standard && n_capture_images_raw == 1 && raw_image.captureResult != null ) {
-            LumiaWindowsArc.offerRaw(raw_image.getImage(), raw_image.captureResult, raw_image.cameraId);
-            if( getRawPref() == RawPref.RAWPREF_JPEG_ONLY ) {
+            CameraController controller = main_activity.getPreview().getCameraController();
+            boolean jpegOnly = getRawPref() == RawPref.RAWPREF_JPEG_ONLY;
+            if (!jpegOnly || !(controller instanceof CameraController2)
+                    || !((CameraController2)controller).offerZsl(raw_image))
+                LumiaWindowsArc.offerRaw(raw_image.getImage(), raw_image.captureResult, raw_image.cameraId);
+            if (jpegOnly) {
                 // RAW captured only for Windows processing: no DNG unless the user chose one
                 raw_image.close();
                 return true;

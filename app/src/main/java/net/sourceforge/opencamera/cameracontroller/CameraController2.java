@@ -257,6 +257,10 @@ public class CameraController2 extends CameraController {
 
     private boolean want_jpeg_r;
     private boolean want_raw;
+    private volatile boolean onceAdvertised, onceSession;
+    private boolean jpegOnlyStandard;
+    public void setJpegOnlyStandard(boolean standard) { jpegOnlyStandard=standard; }
+    public boolean singleHalJpeg() { return onceSession; }
     private static final int LUMIA_SESSION_DEFAULT = 0;
     private static final int LUMIA_SESSION_VIEWFINDER = 1;
     private static final int LUMIA_SESSION_STILL = 2;
@@ -945,6 +949,257 @@ public class CameraController2 extends CameraController {
         }
     }
 
+    // A single, recent result, never AF and AE from different frames.
+    private volatile long fastFocusedNs;
+    static boolean stableForStill(Integer af, Integer ae, Integer mode, Integer flash, Integer aeMode) {
+        return af != null && ae != null && mode != null && flash != null && aeMode != null
+                && mode == CaptureResult.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                && flash == CaptureResult.FLASH_MODE_OFF && aeMode == CaptureResult.CONTROL_AE_MODE_ON
+                && (af == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED || af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED)
+                && (ae == CaptureResult.CONTROL_AE_STATE_CONVERGED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED);
+    }
+
+    public boolean skipStableAf() {
+        long age = System.nanoTime()-fastFocusedNs;
+        return age >= 0 && age <= 250000000L && fastFocusedNs != 0
+                && "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
+                && !previewIsVideoMode && sessionType == SessionType.SESSIONTYPE_NORMAL
+                && state == STATE_NORMAL && !camera_settings.has_iso && !fake_precapture_torch_performed
+                && burst_type == BurstType.BURSTTYPE_NONE && !lumia_auto_hdr_capture
+                && "flash_off".equals(camera_settings.flash_value)
+                && (LumiaWindowsArc.fastShot() || android.preference.PreferenceManager
+                    .getDefaultSharedPreferences(context).getBoolean("lumia_fastshot", false));
+    }
+
+    // W10. Keep the framework's still RAW/JPEG pair intact for fallback.
+    private CaptureRequest.Key<Long> zslTrigger;
+    private CaptureResult.Key<int[]> zslState;
+    private ZslHistory<Image,CaptureResult> zslHistory;
+    private ZslHistory.Frame<Image,CaptureResult> zslSelected;
+    private ZslSample zslPending;
+    private long zslNext, zslTime, zslDiscardNs;
+    private int zslLag = -1;
+    private boolean zslStandard;
+    private Object zslStillTag;
+
+    public boolean zslOptIn() {
+        return zslTrigger != null && LumiaWindowsArc.enabled(context)
+                && android.preference.PreferenceManager.getDefaultSharedPreferences(context)
+                    .getBoolean(LumiaWindowsArc.PREF_ZSL, false);
+    }
+
+    public void configureZsl(boolean standard) {
+        zslStandard = standard;
+    }
+
+    private String zslVeto() {
+        return ZslHistory.reject(previewIsVideoMode, !zslStandard,
+                burst_type != BurstType.BURSTTYPE_NONE || lumia_auto_hdr_capture,
+                !"flash_off".equals(camera_settings.flash_value) || fake_precapture_torch_performed,
+                camera_settings.has_iso || camera_settings.white_balance == CameraMetadata.CONTROL_AWB_MODE_OFF
+                    || (camera_settings.has_af_mode && camera_settings.af_mode == CameraMetadata.CONTROL_AF_MODE_OFF),
+                camera_settings.ae_lock,
+                current_zoom_value != zoom_value_1x || (camera_settings.has_control_zoom_ratio
+                    && camera_settings.control_zoom_ratio != 1f), zslLag < 0);
+    }
+
+    private int[] zslInfo(CaptureResult result) {
+        int[] info = result.get(zslState);
+        return info != null && info.length == 3 && info[0] > 0 ? info : null;
+    }
+
+    private boolean zslValid(CaptureResult result) {
+        int[] info = zslInfo(result);
+        CaptureRequest request = result.getRequest();
+        Integer flash = result.get(CaptureResult.FLASH_STATE);
+        Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+        Long et = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+        return info != null && info[1] >= 0 && info[2] == 1 && iso != null && iso > 0 && et != null && et > 0
+                && (flash != null || "1".equals(cameraIdS))
+                && !Integer.valueOf(CameraMetadata.FLASH_STATE_FIRED).equals(flash)
+                && !Integer.valueOf(CameraMetadata.FLASH_STATE_PARTIAL).equals(flash)
+                && Integer.valueOf(CameraMetadata.CONTROL_AE_MODE_ON).equals(request.get(CaptureRequest.CONTROL_AE_MODE))
+                && Integer.valueOf(CameraMetadata.FLASH_MODE_OFF).equals(request.get(CaptureRequest.FLASH_MODE))
+                && !Boolean.TRUE.equals(request.get(CaptureRequest.CONTROL_AE_LOCK))
+                && !Integer.valueOf(CameraMetadata.CONTROL_MODE_OFF).equals(request.get(CaptureRequest.CONTROL_MODE))
+                && !Boolean.FALSE.equals(request.get(CaptureRequest.CONTROL_ENABLE_ZSL));
+    }
+
+    private void resetZsl() {
+        if (zslHistory != null) zslHistory.clear();
+        if (zslSelected != null) zslSelected.raw.close();
+        zslSelected = null;
+        zslStillTag = null;
+        zslTime = 0;
+    }
+
+    // One preview + RAW request at a time. Never attach RAW to the repeating
+    // request: the full sensor must be unpacked even if the image is discarded.
+    // NIE 1:1 z Windows. Camera2 sampling interval 100 ms, timeout 1.5 s,
+    // reservation lifetime 10 s. These limits belong to this reader only.
+    private void sampleZsl(CameraCaptureSession session, CaptureResult preview) {
+        synchronized (background_camera_lock) {
+            if (session != captureSession || app_is_paused || lumiaViewfinderPaused || zslHistory == null || lumiaSession != LUMIA_SESSION_DEFAULT
+                    || sessionType != SessionType.SESSIONTYPE_NORMAL) return;
+            int[] info = zslInfo(preview);
+            zslLag = info == null ? -1 : info[1];
+            if (zslLag < 0) {
+                if (zslSelected != null)
+                    Log.i(TAG, "RE16_ZSL_APP frame=0 delta_ns=0 reason=low-memory-or-disabled");
+                resetZsl();
+                return;
+            }
+            if (picture_cb != null || zslTime != 0 || zslPending != null) return;
+            if (zslVeto() != null || info[2] != 1) { zslHistory.clear(); return; }
+            long now = System.nanoTime();
+            if (now < zslNext) return;
+            zslNext = now + 100_000_000L;
+            try {
+                CaptureRequest.Builder b = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                camera_settings.setupBuilder(b, false);
+                b.set(CaptureRequest.CONTROL_ENABLE_ZSL, true);
+                b.addTarget(surface_texture);
+                b.addTarget(imageReaderRaw.getSurface());
+                ZslSample sample = new ZslSample();
+                zslPending = sample;
+                session.capture(b.build(), sample, handler);
+                handler.postDelayed(sample, 1500);
+            } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+                zslPending = null;
+                zslHistory.clear();
+                zslNext = System.nanoTime() + 500_000_000L; // NIE 1:1 z Windows, retry backoff
+                Log.w(TAG, "RE16_ZSL_APP frame=0 delta_ns=0 reason=sample-request", e);
+            }
+        }
+    }
+
+    private class ZslSample extends CameraCaptureSession.CaptureCallback implements Runnable {
+        long timestamp;
+        boolean lost;
+        Image image;
+        CaptureResult result;
+
+        @Override public void onCaptureStarted(CameraCaptureSession s, CaptureRequest r, long ns, long number) {
+            synchronized (background_camera_lock) {
+                if (zslPending == this) {
+                    timestamp = ns;
+                    if (image != null && (zslTime != 0 || picture_cb != null)) run();
+                } else if (s == captureSession && lost) {
+                    zslDiscardNs = ns;
+                }
+            }
+        }
+
+        @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult meta) {
+            synchronized (background_camera_lock) {
+                if (zslPending != this) return;
+                result = meta;
+                finish();
+            }
+        }
+
+        void finish() {
+            if (image == null) return;
+            if (zslTime != 0 || picture_cb != null) {
+                run(); // release the acquisition slot before the fresh still arrives
+                return;
+            }
+            if (result == null) return;
+            Long ns = result.get(CaptureResult.SENSOR_TIMESTAMP);
+            if (ns != null && ns == timestamp && !app_is_paused && !lumiaViewfinderPaused
+                    && zslVeto() == null && zslValid(result))
+                zslHistory.add(image, result, image.getTimestamp(), ns, zslInfo(result)[0]);
+            else image.close();
+            image = null;
+            zslPending = null;
+            handler.removeCallbacks(this);
+        }
+
+        @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r, CaptureFailure failure) {
+            run();
+        }
+
+        @Override public void run() {
+            synchronized (background_camera_lock) {
+                if (zslPending != this) return;
+                if (image != null) image.close();
+                else {
+                    // A timed-out RAW must never enter the still/FnF queue.
+                    lost = true;
+                    if (timestamp != 0) zslDiscardNs = timestamp;
+                    zslNext = System.nanoTime() + 500_000_000L; // NIE 1:1 z Windows, retry backoff
+                    Log.w(TAG, "RE16_ZSL_APP frame=0 delta_ns=0 reason=sample-lost");
+                }
+                image = null;
+                zslPending = null;
+                zslHistory.clear();
+                handler.removeCallbacks(this);
+            }
+        }
+    }
+
+    private boolean zslRealtime() {
+        // Only the Talkman private vendor tag enables this path. Its UNKNOWN
+        // source is the VFE buf_time (ktime_get_ts). REALTIME includes suspend.
+        Integer source = characteristics.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
+        return Integer.valueOf(CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME).equals(source);
+    }
+
+    public void zslPress(long pressNs) {
+        synchronized (background_camera_lock) {
+            if (zslHistory == null) return;
+            if (zslTime != 0) resetZsl();
+            String reason = zslVeto();
+            long mono = System.nanoTime();
+            final long trigger = ZslHistory.sensorPress(pressNs > 0 ? pressNs : mono,
+                    mono, android.os.SystemClock.elapsedRealtimeNanos(), zslRealtime());
+            zslTime = trigger;
+            if (reason == null) {
+                zslSelected = zslHistory.take(trigger, zslLag);
+                if (zslSelected == null) reason = "no-history";
+            } else zslHistory.clear();
+            if (zslPending != null && zslPending.image != null) zslPending.run();
+            Log.i(TAG, "RE16_ZSL_APP frame=" + (zslSelected == null ? 0 : zslSelected.frame)
+                    + " delta_ns=" + (zslSelected == null ? 0 : zslSelected.ns - trigger)
+                    + " trigger_ns=" + trigger + " source=" + (pressNs > 0 ? "vendor-tag" : "capture-clock")
+                    + " reason=" + (reason == null ? "reserved" : reason));
+            handler.postDelayed(() -> {
+                synchronized (background_camera_lock) {
+                    if (zslTime == trigger) resetZsl();
+                }
+            }, 10000); // NIE 1:1 z Windows, limit rezerwacji ZSL
+        }
+    }
+
+    public boolean offerZsl(RawImage live) {
+        ZslHistory.Frame<Image,CaptureResult> picked;
+        long trigger;
+        synchronized (background_camera_lock) {
+            if (zslHistory == null) return false;
+            if (!zslOptIn()) { resetZsl(); return false; }
+            picked = zslSelected;
+            trigger = zslTime;
+            CaptureResult result = live.captureResult;
+            Long time = picked == null ? null : result.getRequest().get(zslTrigger);
+            boolean valid = picked != null && zslStillTag != null && result.getRequest().getTag() == zslStillTag
+                    && time != null && time == trigger && cameraIdS.equals(live.cameraId)
+                    && zslVeto() == null && zslValid(result);
+            if (valid) zslSelected = null;
+            resetZsl();
+            if (!valid) {
+                if (picked != null) Log.i(TAG, "RE16_ZSL_APP frame=0 delta_ns=0 reason=still-veto");
+                return false;
+            }
+        }
+        try {
+            Integer rotation = live.captureResult.getRequest().get(CaptureRequest.JPEG_ORIENTATION);
+            return LumiaWindowsArc.offerZsl(picked.raw, picked.meta, cameraIdS, (int)picked.frame,
+                    rotation == null ? 0 : rotation, trigger, zslRealtime());
+        } finally {
+            picked.raw.close();
+        }
+    }
+
     private class OnRawImageAvailableListener implements ImageReader.OnImageAvailableListener {
         private final Queue<CaptureResult> capture_results = new LinkedList<>();
         private final Queue<Image> images = new LinkedList<>();
@@ -958,6 +1213,14 @@ public class CameraController2 extends CameraController {
                  * we'll end up calling processImage() both in onImageAvailable() and here.
                  */
                 this.capture_results.add(capture_result);
+                // NIE 1:1 z Windows. Expire this specific still on the UI thread.
+                if (zslStandard) new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                    synchronized (background_camera_lock) {
+                        if (!capture_results.remove(capture_result)) return;
+                        Log.w(TAG, "RE16_ZSL_APP reason=orphan-result");
+                    }
+                    processImage();
+                }, 1500);
                 if( !images.isEmpty() ) {
                     if( MyDebug.LOG )
                         Log.d(TAG, "can now process the image");
@@ -983,6 +1246,7 @@ public class CameraController2 extends CameraController {
             synchronized( background_camera_lock ) {
                 // synchronize just to be safe?
                 capture_results.clear();
+                if (zslStandard) for (Image pending : images) pending.close();
                 images.clear();
             }
         }
@@ -1007,6 +1271,19 @@ public class CameraController2 extends CameraController {
                     if( MyDebug.LOG )
                         Log.d(TAG, "don't have image?!");
                     return;
+                }
+                // A failed sample may never receive onCaptureStarted. In
+                // particular there is no timestamp blacklist for that case.
+                // Keep the result until the matching ordinary RAW arrives.
+                if (zslStandard) {
+                    Long expected = capture_results.element().get(CaptureResult.SENSOR_TIMESTAMP);
+                    while (!images.isEmpty() && !ZslHistory.sameRaw(images.element().getTimestamp(), expected)) {
+                        // A newer still may already be buffered behind an orphan.
+                        if (expected != null && images.element().getTimestamp() > expected) return;
+                        images.remove().close();
+                        Log.w(TAG, "RE16_ZSL_APP reason=unmatched-raw");
+                    }
+                    if (images.isEmpty()) return;
                 }
                 capture_result = capture_results.remove();
                 image = images.remove();
@@ -1107,11 +1384,33 @@ public class CameraController2 extends CameraController {
         public void onImageAvailable(ImageReader reader) {
             if( MyDebug.LOG )
                 Log.d(TAG, "new still raw image available");
+            Image acquired = null;
+            if (zslStandard) {
+                synchronized (background_camera_lock) {
+                    if (reader != imageReaderRaw) return;
+                    if (zslDiscardNs != 0 || (zslPending != null && zslPending.image == null)) {
+                        acquired = reader.acquireNextImage();
+                        if (acquired == null) return;
+                        if (zslDiscardNs != 0 && zslDiscardNs == acquired.getTimestamp()) {
+                            acquired.close();
+                            zslDiscardNs = 0;
+                            return;
+                        }
+                        if (zslPending != null && zslPending.image == null &&
+                                ((zslPending.timestamp == 0 && picture_cb == null) ||
+                                 zslPending.timestamp == acquired.getTimestamp())) {
+                            zslPending.image = acquired;
+                            zslPending.finish();
+                            return;
+                        }
+                    }
+                }
+            }
             if( picture_cb == null || !raw_todo ) {
                 // in theory this shouldn't happen - but if this happens, still free the image to avoid risk of memory leak,
                 // or strange behaviour where an old image appears when the user next takes a photo
                 Log.e(TAG, "no picture callback available");
-                Image this_image = reader.acquireNextImage();
+                Image this_image = acquired != null ? acquired : reader.acquireNextImage();
                 if( this_image != null )
                     this_image.close();
                 return;
@@ -1120,14 +1419,14 @@ public class CameraController2 extends CameraController {
                 if( MyDebug.LOG )
                     Log.d(TAG, "skipping image");
                 skip_next_image = false;
-                Image image = reader.acquireNextImage();
+                Image image = acquired != null ? acquired : reader.acquireNextImage();
                 if( image != null )
                     image.close();
                 return;
             }
             synchronized( background_camera_lock ) {
                 // see comment above in setCaptureResult() for why we synchronize
-                Image image = reader.acquireNextImage();
+                Image image = acquired != null ? acquired : reader.acquireNextImage();
                 if( image == null ) {
                     Log.e(TAG, "RAW onImageAvailable: image is null");
                     return;
@@ -1558,12 +1857,15 @@ public class CameraController2 extends CameraController {
                 Log.d(TAG, "about to open camera: " + cameraIdS);
             if ("talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)) {
                 LumiaWindowsArc.queryWindowsFeaturesAsync(features -> {
+                    onceAdvertised = (features & (1<<14))!=0;
                     windowsFlashSchedule = (features & 1) != 0;
                     windowsFastStill = (features & 2) != 0;
                     windowsFastVideo = (features & 4) != 0;
                     windowsStillLsc = (features & 8) != 0;
                     windowsRearStill = (features & 16) != 0;
                 });
+            } else if ("talkman".equals(Build.DEVICE) && "1".equals(cameraIdS)) {
+                LumiaWindowsArc.queryFrontStrictMatchAsync();
             }
             manager.openCamera(cameraIdS, myStateCallback, handler);
             if( MyDebug.LOG )
@@ -1750,6 +2052,7 @@ public class CameraController2 extends CameraController {
     public void appIsPaused() {
         synchronized( background_camera_lock ) {
             this.app_is_paused = true;
+            if (zslHistory != null) resetZsl();
         }
     }
 
@@ -1824,6 +2127,13 @@ public class CameraController2 extends CameraController {
 
     private void closePictureImageReader() {
         synchronized (background_camera_lock) {
+            if (zslPending != null) {
+                handler.removeCallbacks(zslPending);
+                if (zslPending.image != null) zslPending.image.close();
+                zslPending = null;
+            }
+            resetZsl();
+            zslHistory = null;
             if (lumia_capture_plan != null) resetLumiaBracket();
             if (lumia_order_fnf && lumiaPrecaptureStart != null)
                 LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
@@ -2848,6 +3158,10 @@ public class CameraController2 extends CameraController {
             }
         }
         for( CaptureRequest.Key<?> key : characteristics.getAvailableCaptureRequestKeys() ) {
+            if ("org.lineageos.lumia.camera.zslTriggerTime".equals(key.getName())) {
+                zslTrigger = new CaptureRequest.Key<>(key.getName(), Long.class);
+                zslState = new CaptureResult.Key<>("org.lineageos.lumia.camera.zslAppState", int[].class);
+            }
             if( "org.lineageos.lumia.camera.kelvin".equals(key.getName()) ) {
                 camera_settings.lumia_kelvin_key = new CaptureRequest.Key<>(key.getName(), int[].class);
                 camera_features.supports_white_balance_temperature = true;
@@ -4378,10 +4692,25 @@ public class CameraController2 extends CameraController {
         // If ever we want to change this on future, we should ensure that all image available listeners (JPEG+RAW) are
         // using the same handler/thread.
         imageReader.setOnImageAvailableListener(onImageAvailableListener = new OnImageAvailableListener(), null);
-        if( want_raw && raw_size != null && !previewIsVideoMode  ) {
+        // Latch for the life of this ImageReader. Never drop an explicit DNG.
+        onceSession = onceAdvertised && jpegOnlyStandard && want_raw && raw_size!=null && !previewIsVideoMode
+                && "0".equals(cameraIdS) && !zslStandard && !want_jpeg_r
+                && sessionType==SessionType.SESSIONTYPE_NORMAL && burst_type==BurstType.BURSTTYPE_NONE
+                && !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive
+                && !LumiaWindowsArc.hdrSelector() && !LumiaWindowsArc.lowLightFusion()
+                && picture_width==4992 && picture_height==3744 && getJpegQuality()==95
+                && "flash_off".equals(camera_settings.flash_value) && !camera_settings.has_iso
+                && current_zoom_value==zoom_value_1x;
+        if (onceSession) Log.i(TAG,"RE16_JPEG_ONCE session=hal");
+        if( want_raw && raw_size != null && !previewIsVideoMode && !onceSession ) {
             // unlike the JPEG imageReader, we can't read the data and close the image straight away, so we need to allow a larger
             // value for maxImages
             imageReaderRaw = ImageReader.newInstance(raw_size.getWidth(), raw_size.getHeight(), ImageFormat.RAW_SENSOR, max_raw_images);
+            if (zslStandard && max_raw_images >= 2) {
+                zslHistory = new ZslHistory<>(max_raw_images);
+                zslNext = zslDiscardNs = 0;
+                zslLag = -1;
+            }
             if( MyDebug.LOG ) {
                 Log.d(TAG, "created new imageReaderRaw: " + imageReaderRaw);
                 Log.d(TAG, "imageReaderRaw surface: " + imageReaderRaw.getSurface().toString());
@@ -6244,6 +6573,7 @@ public class CameraController2 extends CameraController {
     public void stopPreview(boolean close_capture_session) {
         synchronized( background_camera_lock ) {
             lumiaViewfinderPaused = true;
+            if (zslHistory != null && picture_cb == null) resetZsl();
             if( !hasCaptureSession() ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "no camera or capture session");
@@ -6727,6 +7057,12 @@ public class CameraController2 extends CameraController {
                 }
             }
         }
+        synchronized (background_camera_lock) {
+            if (zslHistory != null && burst_type != BurstType.BURSTTYPE_NONE) {
+                Log.i(TAG, "RE16_ZSL_APP frame=0 delta_ns=0 reason=burst");
+                resetZsl();
+            }
+        }
         if( !previewIsVideoMode ) {
             // special burst modes not supported for photo snapshots when recording video
             if( burst_type == BurstType.BURSTTYPE_EXPO || burst_type == BurstType.BURSTTYPE_FOCUS ) {
@@ -6818,6 +7154,12 @@ public class CameraController2 extends CameraController {
                     stillBuilder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
                     stillBuilder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
                     Log.i(TAG, "RE16_REAR_STILL_REQUEST_APP flash=" + camera_settings.flash_value);
+                }
+                if (zslSelected != null && zslVeto() == null && !lumiaFreshFlashStill) {
+                    // This opt-in replaces the arcstill veto for this request only.
+                    stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, true);
+                    stillBuilder.set(zslTrigger, zslTime);
+                    zslStillTag = stillBuilder.build().getTag();
                 }
                 clearPending();
                 // shouldn't add preview surface as a target - no known benefit to doing so
@@ -6948,6 +7290,7 @@ public class CameraController2 extends CameraController {
                                 @Override
                                 public void call() throws CameraAccessException {
                                     net.sourceforge.opencamera.LumiaLivingImage.markShutter();
+                                    LumiaWindowsArc.mark("request");
                                     captureSession.capture(capture, previewCaptureCallback, handler);
                                 }
                             };
@@ -6965,6 +7308,7 @@ public class CameraController2 extends CameraController {
                                 }
                             }
                             net.sourceforge.opencamera.LumiaLivingImage.markShutter();
+                            LumiaWindowsArc.mark("request");
                             captureSession.capture(capture, previewCaptureCallback, handler);
                             if( lumia_fnf_request != null ) {
                                 captureSession.capture(lumia_fnf_request, lumiaFnfCallback, handler);
@@ -8154,6 +8498,7 @@ public class CameraController2 extends CameraController {
                 error.onError();
                 return;
             }
+            if (zslHistory != null && zslTime == 0) zslPress(0);
             this.picture_cb = picture;
             this.jpeg_todo = true;
             this.raw_todo = imageReaderRaw != null;
@@ -8260,6 +8605,8 @@ public class CameraController2 extends CameraController {
         }
 
         // important to call functions outside of locks, so that they can in turn call callbacks without a lock
+        LumiaWindowsArc.mark(call_takePictureAfterPrecapture ? "ae_decision_skip" :
+                call_runFakePrecapture ? "ae_decision_fake" : "ae_decision_run");
         if( call_takePictureAfterPrecapture ) {
             takePictureAfterPrecapture();
         }
@@ -8690,6 +9037,7 @@ public class CameraController2 extends CameraController {
             }
             process(request, result);
             processCompleted(session, request, result);
+            if (zslStandard && request.getTag() == null) sampleZsl(session, result);
             super.onCaptureCompleted(session, request, result); // API docs say this does nothing, but call it just to be safe (as with Google Camera)
         }
 
@@ -9178,6 +9526,11 @@ public class CameraController2 extends CameraController {
                 debug_time = System.currentTimeMillis();
             }*/
             last_process_frame_number = result.getFrameNumber();
+            fastFocusedNs = stableForStill(result.get(CaptureResult.CONTROL_AF_STATE),
+                    result.get(CaptureResult.CONTROL_AE_STATE), result.get(CaptureResult.CONTROL_AF_MODE),
+                    request.get(CaptureRequest.FLASH_MODE), request.get(CaptureRequest.CONTROL_AE_MODE))
+                    && Integer.valueOf(CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW).equals(
+                        request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) ? System.nanoTime() : 0;
 
             updateCachedAECaptureStatus(result);
 

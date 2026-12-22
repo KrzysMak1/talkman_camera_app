@@ -47,8 +47,36 @@ import java.util.Map;
 public final class LumiaWindowsArc {
     private static final String TAG = "LumiaWindowsArc";
     public static final String PREF = "lumia_windows_arc";
+    public static final String PREF_ZSL = "lumia_zsl_app";
     private static final Object lock = new Object();
     private static long serial;
+    // v6 height, populated off the UI thread by the signed client's existing query.
+    private static volatile int timingFlags;
+    static boolean backgroundEnabled() { return (timingFlags & 8)!=0; }
+    public static boolean fastShot() { return (timingFlags & 2)!=0; }
+    public static boolean timing() { return (timingFlags & 1)!=0; }
+    public static void mark(String stage) {
+        if (timing()) Log.i(TAG, "RE16_SHOT_TIME stage="+stage+" us="+System.nanoTime()/1000);
+    }
+    static boolean tagged(byte[] data) { return jpegs.containsKey(data); }
+    static void discard(byte[] data) {
+        synchronized(lock) {
+            Long id=jpegs.remove(data);
+            if (id!=null) { close(packets.remove(id)); close(noFlash.remove(id)); }
+        }
+    }
+    static int backgroundLimit() {
+        if (!backgroundEnabled()) return 0;
+        int bits=queryWindowsFeatures();
+        return (bits >>> 12) & 3;
+    }
+    private static FileDescriptor rawFile(String name) throws Exception {
+        if ((timingFlags & 4)!=0) {
+            try { return Os.memfd_create(name, 3); } // CLOEXEC | ALLOW_SEALING
+            catch (android.system.ErrnoException ignored) {}
+        }
+        return Os.memfd_create(name, 1);
+    }
     private static int sequence;
     private static final Map<byte[], Long> jpegs = Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<Long, Packet> packets = new HashMap<>();
@@ -60,6 +88,9 @@ public final class LumiaWindowsArc {
         int bytes, camera, width, height, orientation;
         boolean failed, flashFired, requireFired;
         int exifFlash = -1;
+        int zslFrame;
+        long zslWallMs, zslDeltaNs;
+        Integer zslEv, zslWb;
         long exposureNs;
         int sensitivity;
         float[] lensShading;
@@ -118,6 +149,35 @@ public final class LumiaWindowsArc {
         }
     }
 
+    public static boolean offerZsl(Image image, CaptureResult result, String cameraId,
+                                   int frame, int orientation, long trigger, boolean realtime) {
+        Long ns = result.get(CaptureResult.SENSOR_TIMESTAMP);
+        if (ns == null || ns <= 0 || ns != image.getTimestamp() || frame <= 0) return false;
+        long s;
+        synchronized (lock) { s = serial; }
+        Packet p = makePacket(image, result, cameraId, s);
+        if (p.failed || p.flashFired || p.zoom != 1f || p.exposureNs <= 0 || p.sensitivity <= 0) {
+            close(p);
+            Log.w(TAG, "RE16_ZSL_APP frame=" + frame + " delta_ns=" + (ns-trigger) + " reason=packet");
+            return false;
+        }
+        p.orientation = orientation;
+        p.exifFlash = 0x10; // only OFF and no fired/partial frame passed the controller
+        p.zslFrame = frame;
+        p.zslDeltaNs = ns - trigger;
+        long sensorNow = realtime ? android.os.SystemClock.elapsedRealtimeNanos() : System.nanoTime();
+        p.zslWallMs = System.currentTimeMillis() - (sensorNow - ns) / 1_000_000L;
+        p.zslEv = result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION);
+        p.zslWb = result.get(CaptureResult.CONTROL_AWB_MODE);
+        synchronized (lock) {
+            close(packets.put(s, p));
+            lock.notifyAll();
+        }
+        Log.i(TAG, "RE16_ZSL_APP frame=" + frame + " raw_ns=" + ns + " delta_ns=" + (ns-trigger)
+                + " et_ns=" + p.exposureNs + " iso=" + p.sensitivity + " reason=queued");
+        return true;
+    }
+
     /** RAW frames of a bracketed capture (order as captured: dark, base, light). */
     public static void offerRawBurst(java.util.List<Image> images, java.util.List<CaptureResult> results, String cameraId) {
         long s;
@@ -167,7 +227,7 @@ public final class LumiaWindowsArc {
                 ispGainQ8 = llfIspGainQ8(targetIso, iso);
             }
             int rowBytes = w * 2, plane_bytes = rowBytes * h;
-            p.fd = Os.memfd_create("lumia-arc-raw", 1 /* MFD_CLOEXEC */);
+            p.fd = rawFile("lumia-arc-raw");
             p.bytes = 56 + plane_bytes;
             Os.ftruncate(p.fd, p.bytes);
             ByteBuffer hd = ByteBuffer.allocate(56).order(ByteOrder.LITTLE_ENDIAN);
@@ -313,10 +373,19 @@ public final class LumiaWindowsArc {
     public static void queryWindowsFeaturesAsync(java.util.function.IntConsumer result) {
         strictModeExecutor.execute(() -> {
             int features = queryWindowsFeatures();
+            timingFlags = (features >>> 8) & 15;
             useSingleLsc = (features & 8) != 0;
-            strictRawMatch = (features & 16) != 0;
+            strictRawMatch = (features & (16 | 128)) != 0;
             hwJpegAvailable = (features & 32) != 0;
             result.accept(features);
+        });
+    }
+
+    public static void queryFrontStrictMatchAsync() {
+        strictModeExecutor.execute(() -> {
+            int features = queryWindowsFeatures();
+            timingFlags = (features >>> 8) & 15;
+            if ((features & 128) != 0) strictRawMatch = true;
         });
     }
 
@@ -327,6 +396,9 @@ public final class LumiaWindowsArc {
     }
 
     // The vendor property is readable by the camera service, not by an app UID.
+    // ARC reply v6 width bits 0..6. Java reserves bit 0 for output_bytes.
+    private static final int ARC_V6_WIDTH_MASK = (1 << 7) - 1;
+
     private static int queryWindowsFeatures() {
         try (LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET)) {
             socket.connect(new LocalSocketAddress("talkman_arc", LocalSocketAddress.Namespace.ABSTRACT));
@@ -342,7 +414,8 @@ public final class LumiaWindowsArc {
             if (r.getInt(0) != 0x43524154 || r.getInt(4) != 6 || r.getInt(8) != seq
                     || r.getInt(12) != 0) return 0;
             // Width was reserved in v6. Legacy daemons return zero there.
-            return (r.getInt(16) == 1 ? 1 : 0) | ((r.getInt(20) & 31) << 1);
+            return (r.getInt(16) == 1 ? 1 : 0) | ((r.getInt(20) & ARC_V6_WIDTH_MASK) << 1)
+                    | ((r.getInt(24) & 127) << 8);
         } catch (Exception e) {
             return 0;
         }
@@ -696,6 +769,7 @@ public final class LumiaWindowsArc {
         int sensitivity = singleRaw != null ? singleRaw.sensitivity : 0;
         if (source != null) {
             try {
+                zslExif(source, singleRaw);
                 byte[] result = LumiaArcJpeg.writeExif(source, encoded, rotation, flash,
                         exposureNs, sensitivity);
                 stage(started, capture, render, "exif_memory");
@@ -704,7 +778,7 @@ public final class LumiaWindowsArc {
                 Log.w(TAG, "ARC_APP_EXIF_FALLBACK capture=" + capture + " render=" + render, e);
             }
         }
-        byte[] result = copyExif(context, baseJpeg, encoded, rotation, flash, exposureNs, sensitivity);
+        byte[] result = copyExif(context, baseJpeg, encoded, rotation, flash, exposureNs, sensitivity, singleRaw);
         stage(started, capture, render, "exif_file");
         return result;
     }
@@ -884,7 +958,7 @@ public final class LumiaWindowsArc {
         ByteBuffer h = ByteBuffer.wrap(hd).order(ByteOrder.LITTLE_ENDIAN);
         h.putInt(12, rows).putInt(36, rowBytes * rows);
         Packet c = new Packet();
-        c.fd = Os.memfd_create("lumia-arc-raw169", 1);
+        c.fd = rawFile("lumia-arc-raw169");
         c.bytes = 56 + rowBytes * rows;
         Os.ftruncate(c.fd, c.bytes);
         writeFully(c.fd, hd, 0);
@@ -1054,7 +1128,11 @@ public final class LumiaWindowsArc {
 
     /** Called by the background saver for each JPEG; returns the Windows-processed
      *  JPEG or the original. Never runs on the UI thread. */
+    private static final Object renderLock = new Object();
     public static byte[] process(Context context, byte[] jpeg) {
+        synchronized (renderLock) { return renderOne(context,jpeg); }
+    }
+    private static byte[] renderOne(Context context, byte[] jpeg) {
         Long s = jpegs.remove(jpeg);
         if (s == null) return jpeg;
         if (Looper.myLooper() == Looper.getMainLooper()) { Log.w(TAG, "ARC_SKIPPED ui thread"); return jpeg; }
@@ -1103,10 +1181,10 @@ public final class LumiaWindowsArc {
             // R17 (opt-in): ARC gets the 16:9 still window like Windows (5344x3008), and the zoom goes
             // through the original ARC scaler (Arc.Scaler.Config[LowRes]) instead of the app's crop + scale
             Packet src = p;
-            boolean windowIn = flag("persist.debug.lumia.arc_window") && p.camera == 0 && p.height == 3744
+            boolean windowIn = p.zslFrame == 0 && flag("persist.debug.lumia.arc_window") && p.camera == 0 && p.height == 3744
                     && win.left == 0 && win.top == 368 && win.width() == 5344 && win.height() == 3008;
             if (windowIn) { cropped = cropPacket(p, 368, 3008); src = cropped; win = new Rect(0, 0, 5344, 3008); }
-            boolean arcZoom = flag("persist.debug.lumia.arc_zoom")
+            boolean arcZoom = p.zslFrame == 0 && flag("persist.debug.lumia.arc_zoom")
                     && LumiaArcDetail.resize(windowIn, p.zoom, jw, jh);
             out = Os.memfd_create("lumia-arc-nv12", 1);
             int status = arcZoom ? callZoom(src, out, p.zoom, jw, jh) : call(src, out);
@@ -1117,10 +1195,17 @@ public final class LumiaWindowsArc {
             }
             int ow = arcZoom ? jw : src.width, oh = arcZoom ? jh : src.height;
             win = arcZoom ? new Rect(0, 0, ow, oh) : zoomWindow(win, p.zoom);
+            if (status != 0 && p.zslFrame != 0)
+                Log.w(TAG, "RE16_ZSL_APP frame=" + p.zslFrame + " delta_ns=" + p.zslDeltaNs
+                        + " reason=service-" + status);
             if (status != 0) { Log.w(TAG, "ARC_FALLBACK capture=" + s + " service status " + status + (windowIn ? " window16x9" : "") + (arcZoom ? " arczoom" : "")); return jpeg; }
             byte[] result = encodeWindow(context, out, ow, oh, win, jw, jh, 0,
                     jpeg, exifSource(jpeg, fast, s, "ARC"), rotated ? p.orientation : 0,
                     p.exifFlash, fast, s, "ARC", p);
+            if (p.zslFrame != 0)
+                Log.i(TAG, "RE16_ZSL_APP frame=" + p.zslFrame + " delta_ns=" + p.zslDeltaNs
+                        + " capture=" + s + " reason=applied");
+            mark("jpeg_arc");
             Log.i(TAG, "ARC_APPLIED capture=" + s + " camera=" + p.camera + " zoom=" + p.zoom + (windowIn ? " input=5344x3008" : "") + (arcZoom ? " arc_scaler=" + ow + "x" + oh : "") + " window=" + win.toShortString()
                     + " bytes=" + result.length + " ms=" + (System.currentTimeMillis() - start));
             return result;
@@ -1196,7 +1281,7 @@ public final class LumiaWindowsArc {
     private static int call(Packet p, FileDescriptor out) throws Exception {
         FileDescriptor mesh = null;
         try {
-            if (p.lensShading != null) {
+            if (p.zslFrame == 0 && p.lensShading != null) {
                 mesh = Os.memfd_create("lumia-arc-lsc", 1);
                 ByteBuffer values = ByteBuffer.allocate(p.lensShading.length * 4)
                         .order(ByteOrder.LITTLE_ENDIAN);
@@ -1218,7 +1303,9 @@ public final class LumiaWindowsArc {
             int seq;
             synchronized (lock) { seq = ++sequence; }
             ByteBuffer q = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN);
-            q.putInt(0x43524154).putInt(mesh == null ? 1 : 7).putInt(p.camera).putInt(p.bytes).putInt(seq);
+            if (p.zslFrame != 0) seq = p.zslFrame;
+            q.putInt(0x43524154).putInt(p.zslFrame != 0 ? 10 : mesh == null ? 1 : 7)
+                    .putInt(p.camera).putInt(p.bytes).putInt(seq);
             socket.setFileDescriptorsForSend(mesh == null
                     ? new FileDescriptor[]{p.fd, out} : new FileDescriptor[]{p.fd, out, mesh});
             OutputStream os = socket.getOutputStream();
@@ -1236,15 +1323,34 @@ public final class LumiaWindowsArc {
         }
     }
 
+    // ET, ISO, APEX and flash are written by LumiaArcJpeg from this same packet.
+    private static void zslExif(ExifInterface donor, Packet p) {
+        if (p == null || p.zslFrame == 0) return;
+        String date = new java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US)
+                .format(new java.util.Date(p.zslWallMs));
+        String sub = String.format(java.util.Locale.US, "%03d", p.zslWallMs % 1000);
+        donor.setAttribute(ExifInterface.TAG_DATETIME, date);
+        donor.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, date);
+        donor.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, date);
+        donor.setAttribute(ExifInterface.TAG_SUBSEC_TIME, sub);
+        donor.setAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, sub);
+        donor.setAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, sub);
+        donor.setAttribute(ExifInterface.TAG_EXPOSURE_BIAS_VALUE, p.zslEv == null ? null
+                : Math.round(p.zslEv * aeStepSixths) + "/6");
+        donor.setAttribute(ExifInterface.TAG_WHITE_BALANCE, p.zslWb == null ? null
+                : p.zslWb == CaptureResult.CONTROL_AWB_MODE_AUTO ? "0" : "1");
+    }
+
     /** All EXIF tags of the original JPEG on the Windows JPEG; orientation set
      *  when the original pixels were rotated by the encoder. */
     private static byte[] copyExif(Context context, byte[] original, byte[] encoded, int rotation,
-                                   int flash, long exposureNs, int sensitivity) throws Exception {
+                                   int flash, long exposureNs, int sensitivity, Packet singleRaw) throws Exception {
         File tmp = File.createTempFile("lumia-arc", ".jpg", context.getCacheDir());
         try {
             try (FileOutputStream f = new FileOutputStream(tmp)) { f.write(encoded); }
             ExifInterface src = new ExifInterface(new ByteArrayInputStream(original));
             ExifInterface dst = new ExifInterface(tmp.getPath());
+            zslExif(src, singleRaw);
             LumiaArcJpeg.copyTags(src, dst, rotation, flash, exposureNs, sensitivity);
             dst.saveAttributes();
             byte[] all = new byte[(int) tmp.length()];

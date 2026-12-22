@@ -415,6 +415,19 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      * autofocus_in_continuous_mode is set to true when this happens; the runnable reset_continuous_focus_runnable
      * switches back to continuous mode.
      */
+    private int shotGeneration;
+
+    private void checkShotReady(int generation, int remaining) {
+        if (!LumiaWindowsArc.timing() || generation != shotGeneration || app_is_paused
+                || camera_controller == null || phase != PHASE_NORMAL) return;
+        if (preview_started_state == PREVIEW_STARTED && applicationInterface.canTakeNewPhoto()) {
+            LumiaWindowsArc.mark("shutter_ready");
+        } else if (remaining > 0) {
+            if (remaining == 750) LumiaWindowsArc.mark("shutter_busy");
+            reset_continuous_focus_handler.postDelayed(() -> checkShotReady(generation, remaining-1), 40);
+        } else LumiaWindowsArc.mark("shutter_timeout");
+    }
+
     private final Handler reset_continuous_focus_handler = new Handler();
     private Runnable reset_continuous_focus_runnable;
     private boolean autofocus_in_continuous_mode;
@@ -2256,6 +2269,16 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             camera_controller.setJpegR(false);
         }
 
+        if (camera_controller instanceof CameraController2) {
+            CameraController2 controller = (CameraController2)camera_controller;
+            boolean jpegOnlyStandard = !is_video && !is_extension && supports_raw
+                    && applicationInterface instanceof net.sourceforge.opencamera.MyApplicationInterface
+                    && ((net.sourceforge.opencamera.MyApplicationInterface)applicationInterface).getPhotoMode()
+                        == net.sourceforge.opencamera.MyApplicationInterface.PhotoMode.Standard
+                    && applicationInterface.getRawPref() == ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY;
+            controller.setJpegOnlyStandard(jpegOnlyStandard);
+            controller.configureZsl(controller.zslOptIn() && jpegOnlyStandard);
+        }
         if( this.supports_raw && (applicationInterface.getRawPref() != ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY ||
                 (applicationInterface instanceof net.sourceforge.opencamera.MyApplicationInterface &&
                  ((net.sourceforge.opencamera.MyApplicationInterface)applicationInterface).lumiaArcWantsRaw())) ) {
@@ -5641,6 +5664,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      * @param continuous_fast_burst If true, then start a continuous fast burst.
      */
     public void takePicturePressed(boolean photo_snapshot, boolean continuous_fast_burst) {
+        final long pressNs = System.nanoTime();
+        ++shotGeneration;
+        LumiaWindowsArc.mark("press");
         if( MyDebug.LOG )
             Log.d(TAG, "takePicturePressed");
         if( camera_controller == null ) {
@@ -5745,6 +5771,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
 
         if( timer_delay == 0 ) {
+            if (!is_video && camera_controller instanceof CameraController2)
+                ((CameraController2)camera_controller).zslPress(pressNs);
             takePicture(false, photo_snapshot, continuous_fast_burst);
         }
         else {
@@ -6590,7 +6618,17 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         if( MyDebug.LOG )
             Log.d(TAG, "current_ui_focus_value is " + current_ui_focus_value);
 
-        if( autofocus_in_continuous_mode ) {
+        boolean fast = !is_video && !continuous_fast_burst && !autofocus_in_continuous_mode
+                && focus_success != FOCUS_WAITING && camera_controller instanceof CameraController2
+                && camera_controller.focusIsContinuous() && ((CameraController2)camera_controller).skipStableAf()
+                && applicationInterface instanceof net.sourceforge.opencamera.MyApplicationInterface
+                && ((net.sourceforge.opencamera.MyApplicationInterface)applicationInterface).getPhotoMode()
+                    == net.sourceforge.opencamera.MyApplicationInterface.PhotoMode.Standard;
+        LumiaWindowsArc.mark(fast ? "af_decision_skip" : "af_decision_normal");
+        if (fast) {
+            takePhotoWhenFocused(false);
+        }
+        else if( autofocus_in_continuous_mode ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "continuous mode where user touched to focus");
 
@@ -6867,6 +6905,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     setupBurstMode();
                 }
 
+                if (LumiaWindowsArc.timing() && phase == PHASE_NORMAL && !is_video
+                        && !applicationInterface.getPausePreviewPref())
+                    checkShotReady(shotGeneration,750);
                 if (current_date != null && camera_controller instanceof CameraController2
                         && ((CameraController2) camera_controller).windowsFastStill()
                         && !is_video && phase == PHASE_NORMAL) {
@@ -6893,6 +6934,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
 
             public void onPictureTaken(byte[] data) {
+                LumiaWindowsArc.mark("jpeg_native");
                 if( MyDebug.LOG )
                     Log.d(TAG, "onPictureTaken");
                 initDate();
@@ -6907,6 +6949,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
 
             public void onRawPictureTaken(RawImage raw_image) {
+                LumiaWindowsArc.mark("raw_app");
                 if( MyDebug.LOG )
                     Log.d(TAG, "onRawPictureTaken");
                 initDate();

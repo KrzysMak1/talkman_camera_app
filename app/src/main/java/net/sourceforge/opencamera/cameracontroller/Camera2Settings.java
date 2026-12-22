@@ -30,7 +30,7 @@ public class Camera2Settings {
     // keys that we need to store, to pass to the stillBuilder, but doesn't need to be passed to previewBuilder (should set sensible defaults)
     int rotation;
     Location location;
-    byte jpeg_quality = 90;
+    byte jpeg_quality = 95;
 
     // keys that we have passed to the previewBuilder, that we need to store to also pass to the stillBuilder (should set sensible defaults, or use a has_ boolean if we don't want to set a default)
     int scene_mode = CameraMetadata.CONTROL_SCENE_MODE_DISABLED;
