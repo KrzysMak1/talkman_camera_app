@@ -66,6 +66,7 @@ public final class LumiaMediaReviewActivity extends Activity {
         }
         stage = new FrameLayout(this);
         stage.setBackgroundColor(Color.BLACK);
+        LumiaSystemBars.pad(stage);
         setContentView(stage);
         if (isVideo) {
             videoPosition = savedState == null ? 0 : savedState.getInt(VIDEO_POSITION);

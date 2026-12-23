@@ -637,6 +637,27 @@ public final class CameraPageOverlay extends FrameLayout {
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
         placePreview();
+        keepAboveNavigationBar();
+    }
+
+    @Override
+    public android.view.WindowInsets onApplyWindowInsets(android.view.WindowInsets insets) {
+        requestLayout();
+        return super.onApplyWindowInsets(insets);
+    }
+
+    /** Android 15+ is always edge-to-edge: keep the controls where they are on Android 12L, where the
+     *  window ends at the navigation bar. The preview stays full screen. */
+    private void keepAboveNavigationBar() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM) return;
+        android.view.WindowInsets insets = getRootWindowInsets();
+        if (insets == null) return;
+        android.graphics.Insets bar = insets.getInsetsIgnoringVisibility(
+                android.view.WindowInsets.Type.navigationBars());
+        if (bar.left != getPaddingLeft() || bar.top != getPaddingTop()
+                || bar.right != getPaddingRight() || bar.bottom != getPaddingBottom()) {
+            post(() -> setPadding(bar.left, bar.top, bar.right, bar.bottom));
+        }
     }
 
     private void placePreview() {
@@ -663,7 +684,8 @@ public final class CameraPageOverlay extends FrameLayout {
         int[] location = new int[2];
         getLocationOnScreen(location);
         float displayCentre = Math.max(metrics.heightPixels, metrics.widthPixels) / 2f;
-        dashboard.setTranslationY(displayCentre - (location[1] + height / 2f));
+        float centre = getPaddingTop() + (height - getPaddingTop() - getPaddingBottom()) / 2f;
+        dashboard.setTranslationY(displayCentre - (location[1] + centre));
     }
 
     private int px(float value) {

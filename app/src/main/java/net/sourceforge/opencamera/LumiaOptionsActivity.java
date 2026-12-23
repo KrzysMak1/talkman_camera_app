@@ -53,6 +53,7 @@ public final class LumiaOptionsActivity extends Activity {
             addRow(f);
         }
         TextView foot=text("Oparty na Open Camera • GPLv3+\nOpcje przygotowane nie są emulowane. Ustawienia stosują się po powrocie do podglądu.",12,0xff92a4b7);foot.setPadding(0,dp(22),0,dp(24));rows.addView(foot);
+        LumiaSystemBars.pad(root);
         setContentView(root);scroll.post(()->scroll.scrollTo(0,position));
     }
     private void addRow(JSONObject f){

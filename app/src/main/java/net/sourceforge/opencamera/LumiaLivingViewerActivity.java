@@ -133,7 +133,13 @@ public final class LumiaLivingViewerActivity extends Activity {
             bar2.addView(button(getString(R.string.lumia_review_save_version), v -> saveVersion()), new LinearLayout.LayoutParams(w));
             root.addView(bar2);
         }
+        LumiaSystemBars.pad(root);
         setContentView(root);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            // onBackPressed() is no longer called with predictive back (targetSdk 36 on Android 16+).
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
+        }
         try {
             load();
             if (stillOnly) status.setText(R.string.lumia_review_living_still);
