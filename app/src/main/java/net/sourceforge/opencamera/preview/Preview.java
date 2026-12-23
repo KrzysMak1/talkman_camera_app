@@ -6782,9 +6782,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
     // W13 assure-focus begin
     /* persist.vendor.camera.talkman.re16.cafwait=1: Windows FocusEngine.AssureFocusAsync for a
-     * still in continuous AF, order and limits in LumiaAssureFocus. Windows goes on after the
-     * 5000 ms limit or a camera error only as far as CaptureFocusTask lets it (not analysed); here
-     * the photo is always taken. */
+     * still in continuous AF, order and limits in LumiaAssureFocus. CaptureFocusTask (0x6de0f4)
+     * catches and logs what comes out of the focus call, the 5000 ms cancellation included
+     * (handler 0x6de1ec resumes after it), so the capture goes on; here the photo is always taken
+     * as well. */
     private CameraController2 lumia_assure_camera; // non-null: the focus was changed for a still
 
     /** Back to the focus mode from before lumiaAssureFocus(), apart from the CAF reset that the

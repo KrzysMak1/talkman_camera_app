@@ -112,9 +112,9 @@ pozostają celem do zweryfikowania, a nie wynikiem ogłoszonym przez ten test.
 tylko tryb Standard i ciągły AF. Kolejność jak w `FocusEngine.AssureFocusAsync`:
 ostrość jest - zdjęcie; AF szuka - czekanie na CAF najwyżej 1000 ms; brak ostrości -
 jeden przebieg AF; nadal brak - obiektyw na odległość hiperfokalną, zdjęcie, powrót
-do CAF. Całość najwyżej 5000 ms, potem zdjęcie bez dalszych kroków.
-NIE 1:1 z Windows: czekanie na obiektyw (do 500 ms, 3 wyniki w spoczynku), zdjęcie
-po przekroczeniu 5000 ms i przy błędzie (obsługa w CaptureFocusTask niezbadana).
+do CAF. Całość najwyżej 5000 ms, potem zdjęcie bez dalszych kroków, także przy błędzie
+(jak `CaptureFocusTask`: wyjątek z ostrzenia jest logowany i pomijany).
+NIE 1:1 z Windows: czekanie na obiektyw (do 500 ms, 3 wyniki w spoczynku).
 Bez `LENS_INFO_HYPERFOCAL_DISTANCE` lub trybu AF OFF zdjęcie powstaje od razu po
 nieudanym przebiegu, jak dotąd. Nie sprawdzone na telefonie.
 
