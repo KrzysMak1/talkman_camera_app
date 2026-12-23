@@ -127,6 +127,7 @@ public final class WinSettingsActivity extends Activity {
                 landscape ? Math.round(Epx.px(this, LANDSCAPE_PANEL_WIDTH)) : android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.RIGHT);
         host.addView(panel, lp);
+        net.sourceforge.opencamera.LumiaSystemBars.pad(host);
         setContentView(host);
         panel.body(getText(R.string.win_NLNokiaCameraMenuLensesText), 20, 0, false, false);
         panel.body(getText(R.string.win_WindowsCameraMenuLensesDescriptionText), 0, 0, true, false);

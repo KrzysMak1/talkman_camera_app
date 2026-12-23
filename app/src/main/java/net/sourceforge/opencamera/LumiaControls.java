@@ -56,25 +56,49 @@ public final class LumiaControls {
     }
     public static SharedPreferences prefs() { return prefs; }
     private static final Object nativeCameraOpenLock = new Object();
-    private static boolean nativeCameraOpenFailed;
+    private static volatile boolean nativeCameraOpenFailed;
+
+    private static final boolean hasOpenLegacy = findOpenLegacy() != null;
+
+    private static java.lang.reflect.Method findOpenLegacy() {
+        try {
+            return Camera.class.getMethod("openLegacy", int.class, int.class);
+        } catch (NoSuchMethodException | RuntimeException | LinkageError e) {
+            return null;
+        }
+    }
+
+    /** True on talkman when "Camera1" could only be the platform shim without the vendor parameters:
+     *  Camera.openLegacy is missing, or it failed while the camera itself was free. */
+    public static boolean nativeHal1Unavailable() {
+        return "talkman".equals(android.os.Build.DEVICE) && (!hasOpenLegacy || nativeCameraOpenFailed);
+    }
 
     /** Prefer native HAL1 on talkman while the ROM supports it. */
     public static Camera openCamera(int id) {
         if ("talkman".equals(android.os.Build.DEVICE)) {
             synchronized (nativeCameraOpenLock) {
                 if (!nativeCameraOpenFailed) {
-                    try {
-                        Camera camera = (Camera) Camera.class.getMethod("openLegacy", int.class, int.class)
-                                .invoke(null, id, 0x100);
-                        if (camera == null) {
-                            throw new IllegalStateException("Camera.openLegacy returned null");
+                    java.lang.reflect.Method openLegacy = findOpenLegacy();
+                    Exception failure = null;
+                    // A second attempt: the camera may just have been released by another client.
+                    for (int attempt = 0; openLegacy != null && attempt < 2; attempt++) {
+                        try {
+                            Camera camera = (Camera) openLegacy.invoke(null, id, 0x100);
+                            if (camera == null) {
+                                throw new IllegalStateException("Camera.openLegacy returned null");
+                            }
+                            Log.i(TAG, "Native Camera1 opened id=" + id);
+                            return camera;
+                        } catch (ReflectiveOperationException | RuntimeException e) {
+                            failure = e;
                         }
-                        Log.i(TAG, "Native Camera1 opened id=" + id);
-                        return camera;
-                    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-                        nativeCameraOpenFailed = true;
-                        Log.w(TAG, "Native Camera1 open failed, using Camera.open", e);
                     }
+                    Log.w(TAG, "Native Camera1 open failed, using Camera.open", failure);
+                    // Throws when the camera is not available at all; native HAL1 is tried again then.
+                    Camera camera = Camera.open(id);
+                    nativeCameraOpenFailed = true;
+                    return camera;
                 }
             }
         }
@@ -93,8 +117,46 @@ public final class LumiaControls {
             return normal!=null&&normal.length>0||high!=null&&high.length>0;
         } catch(Exception e){return false;}
     }
+    /** True when Camera2 has to apply the options which otherwise only the native Camera1 path applies.
+     *  Off while native HAL1 works (19.1), unless persist.debug.lumia.c2_controls is set. */
+    public static boolean camera2Controls() {
+        return "talkman".equals(android.os.Build.DEVICE)
+                && (nativeHal1Unavailable() || LumiaWindowsArc.flag("persist.debug.lumia.c2_controls"));
+    }
+
     public static void noteCamera2Open(int id) {
-        if(prefs!=null)prefs.edit().putInt("lumia_last_camera",id).apply();
+        if(prefs==null)return;
+        prefs.edit().putInt("lumia_last_camera",id).apply();
+        if(camera2Controls())storeCamera2Capabilities(id);
+    }
+
+    private static void storeCamera2Capabilities(int id) {
+        try {
+            android.hardware.camera2.CameraManager m=(android.hardware.camera2.CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
+            android.hardware.camera2.CameraCharacteristics c=m.getCameraCharacteristics(String.valueOf(id));
+            android.util.Range<Long> time=c.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+            android.util.Range<Integer> ev=c.get(android.hardware.camera2.CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+            android.util.Range<Integer> iso=c.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+            boolean kelvin=false;
+            for(android.hardware.camera2.CaptureRequest.Key<?> key:c.getAvailableCaptureRequestKeys())
+                if("org.lineageos.lumia.camera.kelvin".equals(key.getName()))kelvin=true;
+            boolean off=false,post=false;
+            int[] awb=c.get(android.hardware.camera2.CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES);
+            if(awb!=null)for(int mode:awb)off|=mode==android.hardware.camera2.CameraCharacteristics.CONTROL_AWB_MODE_OFF;
+            int[] abilities=c.get(android.hardware.camera2.CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+            if(abilities!=null)for(int a:abilities)post|=a==android.hardware.camera2.CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING;
+            prefs.edit().putString("lumia_caps_"+id,new JSONObject(LumiaCameraApi.capabilities(
+                    time==null?null:time.getLower(),time==null?null:time.getUpper(),
+                    ev==null?null:ev.getLower(),ev==null?null:ev.getUpper(),
+                    iso==null?null:iso.getLower(),iso==null?null:iso.getUpper(),
+                    c.get(android.hardware.camera2.CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM),
+                    kelvin,off&&post)).toString()).apply();
+        } catch(Exception e) { Log.w(TAG,"Camera2 capabilities unavailable",e); }
+    }
+
+    /** True if the stored driver capabilities list this manual white balance mode. */
+    public static boolean manualWhiteBalance(int id, String mode) {
+        return csv(caps(id).optString("manual-wb-modes"),mode);
     }
 
     public static boolean rearStillAutoMode(int id) {
@@ -182,6 +244,8 @@ public final class LumiaControls {
             return "Wymaga integracji szybkiego nagrywania";
         if ("video_resolution".equals(name) && id==1 && "8".equals(v)) return "Przedni aparat nie obsługuje 4K";
         if ("resolution".equals(name) && id==1 && ("8".equals(v)||"20".equals(v))) return "Przedni moduł ma maksymalnie 5 MP";
+        if ("metering".equals(name) && !"frame-average".equals(v) && camera2Controls() && nativeHal1Unavailable())
+            return "Ten system nie pozwala wybrać trybu pomiaru światła (wymaga natywnego Camera1)";
         JSONObject c=caps(id);
         if ("iso".equals(name) && c.has("iso-values") && !csv(c.optString("iso-values"), v))
             return "Ta wartość ISO nie jest udostępniona przez sterownik";
@@ -216,8 +280,11 @@ public final class LumiaControls {
         return value;
     }
     private static String nativeWhiteBalance(String value) {
-        if("kelvin".equals(value))return "preference_camera_api_camera2".equals(prefs.getString(PreferenceKeys.CameraAPIPreferenceKey,"preference_camera_api_old"))?"manual":"auto";
+        if("kelvin".equals(value))return camera2Selected(prefs.getString(PreferenceKeys.CameraAPIPreferenceKey,"preference_camera_api_old"))?"manual":"auto";
         return "rgb-unity".equals(value)?"auto":value;
+    }
+    private static boolean camera2Selected(String stored) {
+        return LumiaCameraApi.useCamera2(true, stored, nativeHal1Unavailable());
     }
     /** Apply native UI preferences before Preview reads them, never send inactive choices. */
     public static void onSelection(int id, JSONObject f, String v) {
@@ -231,7 +298,7 @@ public final class LumiaControls {
         if("format".equals(name)) {
             e.putString(PreferenceKeys.CameraAPIPreferenceKey,"jpeg".equals(v)&&!LumiaWindowsArc.enabled(context)?"preference_camera_api_old":"preference_camera_api_camera2");
             e.putString(PreferenceKeys.RawPreferenceKey,"dng".equals(v)?"preference_raw_only":"jpeg-dng".equals(v)?"preference_raw_yes":"preference_raw_no");
-            if("kelvin".equals(value(id,"wb","auto")))e.putString(PreferenceKeys.WhiteBalancePreferenceKey,"jpeg".equals(v)?"auto":"manual");
+            if("kelvin".equals(value(id,"wb","auto")))e.putString(PreferenceKeys.WhiteBalancePreferenceKey,"jpeg".equals(v)&&!nativeHal1Unavailable()?"auto":"manual");
         }
         if("iso".equals(name))e.putString(PreferenceKeys.ISOPreferenceKey,v);
         if("ev".equals(name))e.putString(PreferenceKeys.ExposurePreferenceKey,v);
@@ -249,37 +316,39 @@ public final class LumiaControls {
             for(String name:new String[]{"iso-values","manual-exposure-modes","manual-focus-modes","manual-wb-modes","min-exposure-time","max-exposure-time","min-exposure-compensation","max-exposure-compensation","picture-size-values","video-size-values","zoom-ratios"})
                 if(p.get(name)!=null)c.put(name,p.get(name));
             prefs.edit().putString("lumia_caps_"+id,c.toString()).putInt("lumia_last_camera",id).apply();
-            SharedPreferences.Editor e=prefs.edit();
-            JSONArray list=features();
-            for(int i=0;i<list.length();i++) {
-                JSONObject f=list.optJSONObject(i); String v=value(id,f), name=f.optString("id"), nativeKey=f.optString("native_key","");
-                if(prefs.contains(key(id,name)) && "native".equals(f.optString("implementation")) && !nativeKey.isEmpty() && !"null".equals(nativeKey) && !"touch".equals(f.optString("kind")) && unavailable(f,id,v)==null) {
-                    nativeKey=nativeKey.replace("{cam}",String.valueOf(id));
-                    if("boolean".equals(f.optString("kind")))e.putBoolean(nativeKey,Boolean.parseBoolean(v));else e.putString(nativeKey,v);
-                }
-                if(prefs.contains(key(id,name))){
-                    if("iso".equals(name))e.putString(PreferenceKeys.ISOPreferenceKey, unavailable(f,id,v)==null?v:"auto");
-                    if("ev".equals(name))e.putString(PreferenceKeys.ExposurePreferenceKey,unavailable(f,id,v)==null?v:"0");
-                    if("wb".equals(name))e.putString(PreferenceKeys.WhiteBalancePreferenceKey,nativeWhiteBalance(v));
-                    if("video_fps".equals(name))e.putString(PreferenceKeys.getVideoFPSPreferenceKey(id,null),unavailable(f,id,v)==null?v:"default");
-                }
-            }
-            String focus=value(id,"focus","auto");
-            String mode="manual".equals(focus)?"focus_mode_locked":"focus_mode_"+focus.replace('-','_');
-            if(id==0) {
-                if(prefs.contains(key(id,"focus")))e.putString(PreferenceKeys.getFocusPreferenceKey(id,false),mode);
-                String video=value(id,"video_focus","continuous-video");
-                if(prefs.contains(key(id,"video_focus")))e.putString(PreferenceKeys.getFocusPreferenceKey(id,true),"focus_mode_"+("manual".equals(video)?"locked":video.replace('-','_')));
-            }
-            String aspect=value(id,"aspect","4:3"), resolution=value(id,"resolution","full");
-            double desired="16:9".equals(aspect)?16.0/9.0:4.0/3.0;
-            long limit="full".equals(resolution)?Long.MAX_VALUE:(long)(Double.parseDouble(resolution)*1100000);
-            if(id==1)limit=Math.min(limit,5500000);
-            Camera.Size best=null;
-            for(Camera.Size s:p.getSupportedPictureSizes())if(Math.abs((double)s.width/s.height-desired)<0.03 && (long)s.width*s.height<=limit && (best==null||(long)s.width*s.height>(long)best.width*best.height))best=s;
-            if(best!=null&&(prefs.contains(key(id,"aspect"))||prefs.contains(key(id,"resolution"))||!prefs.contains(PreferenceKeys.getResolutionPreferenceKey(id,null))))e.putString(PreferenceKeys.getResolutionPreferenceKey(id,null),best.width+" "+best.height);
-            e.apply();
+            List<int[]> sizes=new java.util.ArrayList<>();
+            for(Camera.Size size:p.getSupportedPictureSizes())sizes.add(new int[]{size.width,size.height});
+            applyStoredSelections(id,sizes);
         }catch(Exception error){Log.e(TAG,"Failed to prepare real camera controls",error);}
+    }
+    /** Writes the stored per-module selections into the preferences which Preview reads.
+     *  sizes: {width, height} of the still sizes the camera offers. */
+    public static void applyStoredSelections(int id, List<int[]> sizes) {
+        SharedPreferences.Editor e=prefs.edit();
+        JSONArray list=features();
+        for(int i=0;i<list.length();i++) {
+            JSONObject f=list.optJSONObject(i); String v=value(id,f), name=f.optString("id"), nativeKey=f.optString("native_key","");
+            if(prefs.contains(key(id,name)) && "native".equals(f.optString("implementation")) && !nativeKey.isEmpty() && !"null".equals(nativeKey) && !"touch".equals(f.optString("kind")) && unavailable(f,id,v)==null) {
+                nativeKey=nativeKey.replace("{cam}",String.valueOf(id));
+                if("boolean".equals(f.optString("kind")))e.putBoolean(nativeKey,Boolean.parseBoolean(v));else e.putString(nativeKey,v);
+            }
+            if(prefs.contains(key(id,name))){
+                if("iso".equals(name))e.putString(PreferenceKeys.ISOPreferenceKey, unavailable(f,id,v)==null?v:"auto");
+                if("ev".equals(name))e.putString(PreferenceKeys.ExposurePreferenceKey,unavailable(f,id,v)==null?v:"0");
+                if("wb".equals(name))e.putString(PreferenceKeys.WhiteBalancePreferenceKey,nativeWhiteBalance(v));
+                if("video_fps".equals(name))e.putString(PreferenceKeys.getVideoFPSPreferenceKey(id,null),unavailable(f,id,v)==null?v:"default");
+            }
+        }
+        String focus=value(id,"focus","auto");
+        String mode="manual".equals(focus)?"focus_mode_locked":"focus_mode_"+focus.replace('-','_');
+        if(id==0) {
+            if(prefs.contains(key(id,"focus")))e.putString(PreferenceKeys.getFocusPreferenceKey(id,false),mode);
+            String video=value(id,"video_focus","continuous-video");
+            if(prefs.contains(key(id,"video_focus")))e.putString(PreferenceKeys.getFocusPreferenceKey(id,true),"focus_mode_"+("manual".equals(video)?"locked":video.replace('-','_')));
+        }
+        int[] best=LumiaCameraApi.pictureSize(value(id,"aspect","4:3"),value(id,"resolution","full"),id,sizes);
+        if(best!=null&&(prefs.contains(key(id,"aspect"))||prefs.contains(key(id,"resolution"))||!prefs.contains(PreferenceKeys.getResolutionPreferenceKey(id,null))))e.putString(PreferenceKeys.getResolutionPreferenceKey(id,null),best[0]+" "+best[1]);
+        e.apply();
     }
     public static void beforePreview(Camera camera, int id) {
         if(!"talkman".equals(android.os.Build.DEVICE))return;

@@ -399,9 +399,25 @@ public final class LumiaWindowsArc {
     // ARC reply v6 width bits 0..6. Java reserves bit 0 for output_bytes.
     private static final int ARC_V6_WIDTH_MASK = (1 << 7) - 1;
 
+    private static volatile boolean serviceMissingLogged;
+
+    /** A failed connect means there is no usable talkman-icarosd (not installed, not running or
+     *  blocked by SELinux). That is logged apart from a service which answers with an error; either
+     *  way the caller keeps the ordinary picture. */
+    private static void connect(LocalSocket socket) throws java.io.IOException {
+        try {
+            socket.connect(new LocalSocketAddress("talkman_arc", LocalSocketAddress.Namespace.ABSTRACT));
+        } catch (java.io.IOException e) {
+            if (!serviceMissingLogged) Log.w(TAG, "ARC_SERVICE_MISSING " + e);
+            serviceMissingLogged = true;
+            throw e;
+        }
+        serviceMissingLogged = false;
+    }
+
     private static int queryWindowsFeatures() {
         try (LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET)) {
-            socket.connect(new LocalSocketAddress("talkman_arc", LocalSocketAddress.Namespace.ABSTRACT));
+            connect(socket);
             socket.setSoTimeout(250);
             int seq;
             synchronized (lock) { seq = ++sequence; }
@@ -487,7 +503,7 @@ public final class LumiaWindowsArc {
         LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
         try {
             fd = Os.memfd_create("lumia-bracketing", 1);
-            socket.connect(new LocalSocketAddress("talkman_arc", LocalSocketAddress.Namespace.ABSTRACT));
+            connect(socket);
             socket.setSoTimeout(acknowledgementOnly ? 250 : 2000);
             int seq;
             synchronized (lock) { seq = ++sequence; }
@@ -854,7 +870,7 @@ public final class LumiaWindowsArc {
             jpg = Os.memfd_create("lumia-arc-jpeg", 1);
             prm = Os.memfd_create("lumia-arc-jpegp", 1);
             writeFully(prm, hwJpegParams(width, height, (int) offset, win.left, win.top, win.width(), win.height(), tw, th, 95), 0);
-            socket.connect(new LocalSocketAddress("talkman_arc", LocalSocketAddress.Namespace.ABSTRACT));
+            connect(socket);
             socket.setSoTimeout(HW_JPEG_TIMEOUT_MS);
             int seq;
             synchronized (lock) { seq = ++sequence; }
@@ -981,7 +997,7 @@ public final class LumiaWindowsArc {
             ByteBuffer z = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
             z.putFloat(zoom).putInt(w).putInt(h).putInt(0);
             writeFully(prm, z.array(), 0);
-            socket.connect(new LocalSocketAddress("talkman_arc", LocalSocketAddress.Namespace.ABSTRACT));
+            connect(socket);
             socket.setSoTimeout(90000);
             int seq;
             synchronized (lock) { seq = ++sequence; }
@@ -1009,7 +1025,7 @@ public final class LumiaWindowsArc {
     private static int callFrames(Packet[] frames, int mode, FileDescriptor out, boolean artistic) throws Exception {
         LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
         try {
-            socket.connect(new LocalSocketAddress("talkman_arc", LocalSocketAddress.Namespace.ABSTRACT));
+            connect(socket);
             socket.setSoTimeout(300000);
             int seq;
             synchronized (lock) { seq = ++sequence; }
@@ -1256,7 +1272,7 @@ public final class LumiaWindowsArc {
     private static int callDng(Packet p, FileDescriptor out, int[] size) throws Exception {
         LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
         try {
-            socket.connect(new LocalSocketAddress("talkman_arc", LocalSocketAddress.Namespace.ABSTRACT));
+            connect(socket);
             socket.setSoTimeout(90000);
             int seq;
             synchronized (lock) { seq = ++sequence; }
@@ -1298,7 +1314,7 @@ public final class LumiaWindowsArc {
 
     private static int call(Packet p, FileDescriptor out, FileDescriptor mesh) throws Exception {
         try (LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET)) {
-            socket.connect(new LocalSocketAddress("talkman_arc", LocalSocketAddress.Namespace.ABSTRACT));
+            connect(socket);
             socket.setSoTimeout(90000);
             int seq;
             synchronized (lock) { seq = ++sequence; }
