@@ -37,6 +37,7 @@ public class Camera2Settings {
     int color_effect = CameraMetadata.CONTROL_EFFECT_MODE_OFF;
     int white_balance = CameraMetadata.CONTROL_AWB_MODE_AUTO;
     CaptureRequest.Key<int[]> lumia_kelvin_key;
+    boolean lumia_unity_gains; // Lumia "rgb-unity" white balance
     private boolean has_default_color_correction;
     private Integer default_color_correction;
     boolean has_antibanding;
@@ -297,6 +298,13 @@ public class Camera2Settings {
 
     boolean setWhiteBalance(CaptureRequest.Builder builder) {
         boolean changed = false;
+        if( lumia_unity_gains && !camera_controller.isExtensionSession() ) {
+            if( lumia_kelvin_key != null )
+                builder.set(lumia_kelvin_key, new int[]{0});
+            builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF);
+            builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, new RggbChannelVector(1.0f, 1.0f, 1.0f, 1.0f));
+            return true;
+        }
         if( camera_controller.isExtensionSession() ) {
             // don't set for extensions
         }

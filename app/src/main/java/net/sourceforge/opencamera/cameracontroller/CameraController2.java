@@ -3919,6 +3919,11 @@ public class CameraController2 extends CameraController {
             }
 
             camera_settings.white_balance = selected_value2;
+            if( camera_settings.lumia_unity_gains ) {
+                camera_settings.lumia_unity_gains = false;
+                previewBuilder.set(CaptureRequest.COLOR_CORRECTION_GAINS, null);
+                previewBuilder.set(CaptureRequest.CONTROL_AWB_MODE, null); // force the mode to be set again
+            }
             if( camera_settings.setWhiteBalance(previewBuilder) ) {
                 try {
                     setRepeatingRequest();
@@ -5436,11 +5441,65 @@ public class CameraController2 extends CameraController {
         // not relevant for CameraController2
     }
 
+    /* Lumia: a stored lock must not freeze the first, unexposed frames. */
+    private static final int lumia_lock_settle_frames_c = 60;
+    private volatile boolean lumia_pending_ae_lock, lumia_pending_awb_lock;
+    private int lumia_pending_lock_frames;
+
+    public void lumiaSetExposureLockWhenSettled(boolean locked) {
+        if( !locked ) {
+            setAutoExposureLock(false);
+            return;
+        }
+        lumia_pending_lock_frames = 0;
+        lumia_pending_ae_lock = true;
+    }
+
+    public void lumiaSetWhiteBalanceLockWhenSettled(boolean locked) {
+        if( !locked ) {
+            setAutoWhiteBalanceLock(false);
+            return;
+        }
+        lumia_pending_lock_frames = 0;
+        lumia_pending_awb_lock = true;
+    }
+
+    private void lumiaApplyPendingLocks(CaptureResult result) {
+        if( !lumia_pending_ae_lock && !lumia_pending_awb_lock )
+            return;
+        boolean late = ++lumia_pending_lock_frames >= lumia_lock_settle_frames_c;
+        Integer ae = result.get(CaptureResult.CONTROL_AE_STATE);
+        Integer awb = result.get(CaptureResult.CONTROL_AWB_STATE);
+        if( lumia_pending_ae_lock && (late || (ae != null && (ae == CaptureResult.CONTROL_AE_STATE_CONVERGED
+                || ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED))) ) {
+            setAutoExposureLock(true);
+        }
+        if( lumia_pending_awb_lock && (late || (awb != null && awb == CaptureResult.CONTROL_AWB_STATE_CONVERGED)) ) {
+            setAutoWhiteBalanceLock(true);
+        }
+    }
+
+    /** Lumia "rgb-unity": manual white balance with unit R/G/B gains, as the native path's
+     *  manual-wb-type 1 "1,1,1". The next setWhiteBalance() ends it. */
+    public void lumiaSetUnityWhiteBalance() {
+        camera_settings.lumia_unity_gains = true;
+        camera_settings.white_balance = CameraMetadata.CONTROL_AWB_MODE_OFF;
+        if( camera_settings.setWhiteBalance(previewBuilder) ) {
+            try {
+                setRepeatingRequest();
+            }
+            catch(CameraAccessException e) {
+                MyDebug.logStackTrace(TAG, "failed to set unity white balance", e);
+            }
+        }
+    }
+
     @Override
     public void setAutoExposureLock(boolean enabled) {
         if( enabled ) {
             BLOCK_FOR_EXTENSIONS();
         }
+        lumia_pending_ae_lock = false;
         camera_settings.ae_lock = enabled;
         camera_settings.setAutoExposureLock(previewBuilder);
         try {
@@ -5463,6 +5522,7 @@ public class CameraController2 extends CameraController {
         if( enabled ) {
             BLOCK_FOR_EXTENSIONS();
         }
+        lumia_pending_awb_lock = false;
         camera_settings.wb_lock = enabled;
         camera_settings.setAutoWhiteBalanceLock(previewBuilder);
         try {
@@ -9634,6 +9694,8 @@ public class CameraController2 extends CameraController {
             handleStateChange(request, result);
 
             handleContinuousFocusMove(result);
+
+            lumiaApplyPendingLocks(result);
 
             Integer af_state = result.get(CaptureResult.CONTROL_AF_STATE);
             if( af_state != null && af_state != last_af_state ) {

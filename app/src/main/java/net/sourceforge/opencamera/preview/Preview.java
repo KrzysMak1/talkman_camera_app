@@ -5643,6 +5643,22 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
     }
 
+    /** Lumia: the stored AE lock option; applied once the exposure has settled. */
+    public void lumiaSetExposureLock(boolean locked) {
+        if( camera_controller instanceof CameraController2 && is_exposure_lock_supported ) {
+            is_exposure_locked = locked;
+            ((CameraController2)camera_controller).lumiaSetExposureLockWhenSettled(locked);
+        }
+    }
+
+    /** Lumia: the stored AWB lock option; applied once the white balance has settled. */
+    public void lumiaSetWhiteBalanceLock(boolean locked) {
+        if( camera_controller instanceof CameraController2 && is_white_balance_lock_supported ) {
+            is_white_balance_locked = locked;
+            ((CameraController2)camera_controller).lumiaSetWhiteBalanceLockWhenSettled(locked);
+        }
+    }
+
     public void toggleExposureLock() {
         if( MyDebug.LOG )
             Log.d(TAG, "toggleExposureLock()");
@@ -7410,6 +7426,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                         }
                         setPreviewPaused(false);
                         setupContinuousFocusMove();
+                        if( applicationInterface instanceof net.sourceforge.opencamera.MyApplicationInterface ) {
+                            net.sourceforge.opencamera.lumiaui.ProCameraControls.afterPreview(Preview.this);
+                        }
 
                         if( preview_opened != null ) {
                             preview_opened.run();
