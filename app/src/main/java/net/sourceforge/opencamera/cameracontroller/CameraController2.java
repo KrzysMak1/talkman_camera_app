@@ -10241,6 +10241,8 @@ public class CameraController2 extends CameraController {
             }
             updateCachedCaptureResult(result);
             handleFaceDetection(result);
+            if( "talkman".equals(Build.DEVICE) )
+                net.sourceforge.opencamera.LumiaWindowsArc.offerPreviewFaces(cameraIdS, result);
 
             if( push_repeating_request_when_torch_off && push_repeating_request_when_torch_off_id == request && previewBuilder != null ) {
                 if( MyDebug.LOG )

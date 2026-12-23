@@ -105,3 +105,25 @@ ponowne żądanie ostrości i zamknięcie bez restartu lub zmiany zdjęć.
 Zdjęcia 9605 nadal ustępują Windowsowi. Nie wykonano porównawczych zdjęć 9606:
 użytkownik nie może teraz ustawić nieruchomego celu. Jakość i zachowanie 1:1
 pozostają celem do zweryfikowania, a nie wynikiem ogłoszonym przez ten test.
+
+## Ostrość przed zdjęciem (re16.cafwait, domyślnie wyłączone)
+
+`persist.vendor.camera.talkman.re16.cafwait=1` (usługa zgłasza bit w odpowiedzi v6),
+tylko tryb Standard i ciągły AF. Kolejność jak w `FocusEngine.AssureFocusAsync`:
+ostrość jest - zdjęcie; AF szuka - czekanie na CAF najwyżej 1000 ms; brak ostrości -
+jeden przebieg AF; nadal brak - obiektyw na odległość hiperfokalną, zdjęcie, powrót
+do CAF. Całość najwyżej 5000 ms, potem zdjęcie bez dalszych kroków.
+NIE 1:1 z Windows: czekanie na obiektyw (do 500 ms, 3 wyniki w spoczynku), zdjęcie
+po przekroczeniu 5000 ms i przy błędzie (obsługa w CaptureFocusTask niezbadana).
+Bez `LENS_INFO_HYPERFOCAL_DISTANCE` lub trybu AF OFF zdjęcie powstaje od razu po
+nieudanym przebiegu, jak dotąd. Nie sprawdzone na telefonie.
+
+## Twarz w zdjęciu dla Windows ARC (re16.arcface, domyślnie wyłączone)
+
+Gdy usługa zgłosi bit 8 pola height w odpowiedzi v6, aplikacja wysyła przed żądaniem
+renderu żądanie v11 (40 bajtów: `FROI`, wersja, kamera, liczba, czas RAW, prostokąt
+w ułamkach pełnego kadru RAW, przed obrotem i lustrem). Główna twarz wybierana jak
+w `CProcessor_FaceTracker::CalculateFaceWeights`. Twarze pochodzą z wyniku klatki
+RAW; gdy ich nie ma, z klatki podglądu odległej o najwyżej 250 ms (NIE 1:1).
+Błąd v11 nie wstrzymuje renderu. Wymaga włączonego wykrywania twarzy w ustawieniach
+(domyślnie wyłączone, więc domyślnie nic nie jest wysyłane). Nie sprawdzone na telefonie.
