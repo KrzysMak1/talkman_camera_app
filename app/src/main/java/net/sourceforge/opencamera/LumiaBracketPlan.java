@@ -34,7 +34,10 @@ public final class LumiaBracketPlan {
     }
 
     /** True if a Rich Capture still (requested 0 or 10) stays a single picture: only HDR (3) has a
-     *  series here. With On the decision can be LowLight (7), which has no pipeline in this port
+     *  series here. With On the decision can be LowLight (7). Windows fuses nothing there: Icaros
+     *  MultiFrame_LowLight runs the single-still RAW chain on both frames and CameraApp.Native
+     *  0x1007fe10 writes the reference frame as the photo and keeps the gain x0.33 frame as
+     *  "LongExposure". The port takes only the single picture; the extra frame is not saved
      *  (NOT 1:1 with Windows). */
     public static boolean richSingle(int requested, int mode, int scene) {
         return (requested == 0 || requested == 10) && mode == requested && scene != 3;
