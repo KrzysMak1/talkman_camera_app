@@ -2,6 +2,8 @@
 package net.sourceforge.opencamera;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNull;
 
 import java.nio.ByteBuffer;
@@ -110,6 +112,26 @@ public class LumiaBracketPlanTest {
         b.putInt(0, 0);
         assertEquals("magic", hdrReject(b, 0, true));
         assertEquals("magic", hdrReject(b, 0, false));
+    }
+
+    @Test
+    public void richModeOnOnlyWithServiceBit() {
+        assertEquals(10, LumiaBracketPlan.richMode("on", true));
+        assertEquals(0, LumiaBracketPlan.richMode("on", false));
+        assertEquals(0, LumiaBracketPlan.richMode("auto", true));
+        assertEquals(0, LumiaBracketPlan.richMode("off", true));
+    }
+
+    @Test
+    public void richSingleUnlessHdrScene() {
+        for (int requested : new int[]{0, 10}) {
+            assertFalse(LumiaBracketPlan.richSingle(requested, requested, 3));
+            assertTrue(LumiaBracketPlan.richSingle(requested, requested, 1));
+            assertTrue(LumiaBracketPlan.richSingle(requested, requested, 7)); // LowLight: no pipeline
+        }
+        // forced HDR, or a snapshot of another mode: left to hdrReject
+        assertFalse(LumiaBracketPlan.richSingle(3, 3, 1));
+        assertFalse(LumiaBracketPlan.richSingle(10, 0, 1));
     }
 
     @Test

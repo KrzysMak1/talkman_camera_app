@@ -1884,6 +1884,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         int lumia_cam = main_activity.getPreview().getCameraController() != null ? main_activity.getPreview().getCameraController().getCameraId() : 0;
         LumiaWindowsArc.richCaptureActive = wants && mode == PhotoMode.Standard && sharedPreferences.getBoolean(LumiaWindowsArc.PREF_RICH_CAPTURE, true)
                 && !"off".equals(LumiaControls.value(lumia_cam, "rich_capture", "auto"));
+        LumiaWindowsArc.richMode = LumiaBracketPlan.richMode(
+                LumiaControls.value(lumia_cam, "rich_capture", "auto"), LumiaWindowsArc.richOn());
         // Lumia Living Images (catalogue living_images, default on as in the Windows Lumia Camera)
         LumiaLivingImage.wanted = wants && (mode == PhotoMode.Standard || mode == PhotoMode.HDR) && LumiaLivingImage.optionOn(lumia_cam);
         LumiaLivingImage.front = main_activity.getPreview().getCameraController() != null
@@ -1891,7 +1893,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         // Windows 3A multiframe mode: HDR (3) in the HDR photo mode, Auto (0) for Rich Capture, else OFF (1)
         if (LumiaWindowsArc.enabled(main_activity) && main_activity.getPreview().usingCamera2API()) {
             CameraController controller = main_activity.getPreview().getCameraController();
-            int modeRequest = LumiaWindowsArc.hdrActive ? 3 : LumiaWindowsArc.richCaptureActive ? 0 : 1;
+            int modeRequest = LumiaWindowsArc.hdrActive ? 3 : LumiaWindowsArc.richCaptureActive ? LumiaWindowsArc.richMode : 1;
             if (LumiaWindowsArc.hdrSelector() || LumiaWindowsArc.lowLightFusion()) {
                 if (controller != null) LumiaWindowsArc.requestCapturePlan(controller, String.valueOf(lumia_cam), modeRequest);
             } else {

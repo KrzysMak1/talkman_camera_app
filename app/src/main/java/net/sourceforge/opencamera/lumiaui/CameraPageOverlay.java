@@ -1586,11 +1586,14 @@ public final class CameraPageOverlay extends FrameLayout {
             value = "off".equals(current) ? (supportsAuto ? "auto" : "on") : "off";
         }
         String oldMode = preferences.getString(PreferenceKeys.PhotoModePreferenceKey, "preference_photo_mode_std");
-        String newMode = "on".equals(value) ? "preference_photo_mode_hdr" : "preference_photo_mode_std";
+        // With re16.richon "on" is the Windows Rich Capture On: the 3A decides per scene in the
+        // standard photo mode. Without it "on" stays the forced HDR photo mode.
+        boolean richOn = "on".equals(value) && supportsAuto && LumiaWindowsArc.richOn();
+        String newMode = "on".equals(value) && !richOn ? "preference_photo_mode_hdr" : "preference_photo_mode_std";
         SharedPreferences.Editor editor = preferences.edit()
                 .putString(LumiaControls.key(preview.getCameraId(), "rich_capture"), value)
                 .putString(PreferenceKeys.PhotoModePreferenceKey, newMode);
-        if ("auto".equals(value)) {
+        if ("auto".equals(value) || richOn) {
             editor.putBoolean(LumiaWindowsArc.PREF_RICH_CAPTURE, true);
         }
         editor.apply();

@@ -59,6 +59,12 @@ public final class LumiaWindowsArc {
     // v6 height bit 8: persist.vendor.camera.talkman.re16.arcface=1, the service takes a face hint (B01).
     private static final int FEATURE_ARC_FACE = 1 << 16;
     private static volatile boolean arcFaceAvailable;
+    // v6 height bit 9: persist.vendor.camera.talkman.re16.richon=1, the 3A takes TMultiframeMode 10 (B04a).
+    private static final int FEATURE_RICH_ON = 1 << 17;
+    private static volatile boolean richOnAvailable;
+    public static boolean richOn() { return richOnAvailable; }
+    /** Rich Capture mode of the current settings, 0 or 10 (LumiaBracketPlan.richMode). */
+    public static volatile int richMode;
     private static final LumiaFaceHint[] faceHints = {new LumiaFaceHint(), new LumiaFaceHint()};
     public static void mark(String stage) {
         if (timing()) Log.i(TAG, "RE16_SHOT_TIME stage="+stage+" us="+System.nanoTime()/1000);
@@ -387,6 +393,7 @@ public final class LumiaWindowsArc {
             strictRawMatch = (features & (16 | 128)) != 0;
             hwJpegAvailable = (features & 32) != 0;
             arcFaceAvailable = (features & FEATURE_ARC_FACE) != 0;
+            richOnAvailable = (features & FEATURE_RICH_ON) != 0;
             result.accept(features);
         });
     }
@@ -397,6 +404,7 @@ public final class LumiaWindowsArc {
             timingFlags = (features >>> 8) & 255;
             if ((features & 128) != 0) strictRawMatch = true;
             arcFaceAvailable = (features & FEATURE_ARC_FACE) != 0;
+            richOnAvailable = (features & FEATURE_RICH_ON) != 0;
         });
     }
 
@@ -443,7 +451,7 @@ public final class LumiaWindowsArc {
             // Width was reserved in v6. Legacy daemons return zero there.
             return (r.getInt(16) == 1 ? 1 : 0) | ((r.getInt(20) & ARC_V6_WIDTH_MASK) << 1)
                     | ((r.getInt(24) & 255) << 8)
-                    | ((r.getInt(24) & 0x100) << 8); // FEATURE_ARC_FACE
+                    | ((r.getInt(24) & 0x300) << 8); // FEATURE_ARC_FACE, FEATURE_RICH_ON
         } catch (Exception e) {
             return 0;
         }
@@ -580,7 +588,7 @@ public final class LumiaWindowsArc {
 
     /** The Windows HDR bracket for this scene: frames in Windows order
      *  (reference, darker, lighter) or null when the plan is not available.
-     *  wantMode 3: forced HDR; 0: automatic, only when the decision is HDR. */
+     *  wantMode 3: forced HDR; 0 (automatic) and 10 (Rich Capture on): only when the decision is HDR. */
     private static BracketFrame[] plan(String cameraId, int wantMode) {
         int camera = cameraId != null && cameraId.equals("1") ? 1 : 0;
         ByteBuffer b = bracketing(camera, 0xff);
@@ -588,7 +596,7 @@ public final class LumiaWindowsArc {
         int mode = b.getInt(16), state = b.getInt(24), scene = b.getInt(20);
         long nowUs = System.nanoTime() / 1000;
         long ageUs = nowUs - b.getLong(LumiaBracketPlan.TIME_US);
-        if (wantMode == 0 && mode == 0 && scene != 3) { Log.i(TAG, "RICH_CAPTURE_DECISION scene=" + scene + " -> single still"); return null; }
+        if (LumiaBracketPlan.richSingle(wantMode, mode, scene)) { Log.i(TAG, "RICH_CAPTURE_DECISION scene=" + scene + " -> single still"); return null; }
         // R14: persist.debug.lumia.autohdr_v2=1 reads the count from CBracketing and checks the series is ready
         // (r14-auto-hdr-re-20261123); off = the 9642 check on procedure+8 (the procedure mode).
         boolean v2 = flag("persist.debug.lumia.autohdr_v2");
@@ -610,7 +618,7 @@ public final class LumiaWindowsArc {
             if (us <= 0 || factoryIso <= 0) return null;
             plan[i] = new BracketFrame(us * 1000L, Math.round(factoryIso * 50f / FACTORY_BASE_ISO[camera]), ev);
         }
-        Log.i(TAG, (wantMode == 0 ? "RICH_CAPTURE_HDR " : "HDR_PLAN_WINDOWS ") + "ref " + plan[0] + " | dark " + plan[1] + " | light " + plan[2] + " state=" + state);
+        Log.i(TAG, (wantMode != 3 ? "RICH_CAPTURE_HDR " : "HDR_PLAN_WINDOWS ") + "ref " + plan[0] + " | dark " + plan[1] + " | light " + plan[2] + " state=" + state);
         return plan;
     }
 
@@ -622,7 +630,7 @@ public final class LumiaWindowsArc {
     public static volatile BracketFrame[] pendingAutoPlan;
     public static volatile BracketFrame[] lowLightFrames;
     public static BracketFrame[] takeAutoPlan() { BracketFrame[] p = pendingAutoPlan; pendingAutoPlan = null; return p; }
-    public static BracketFrame[] autoHdrPlan(String cameraId) { return plan(cameraId, 0); }
+    public static BracketFrame[] autoHdrPlan(String cameraId) { return plan(cameraId, richMode); }
     public static BracketFrame[] hdrPlan(String cameraId) { return plan(cameraId, 3); }
 
     /** Fallback HDR bracket when the live Windows CBracketing plan is unavailable.

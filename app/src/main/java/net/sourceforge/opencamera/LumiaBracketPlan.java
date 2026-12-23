@@ -27,6 +27,19 @@ public final class LumiaBracketPlan {
         return requested == 0 || requested == 10 ? scene : requested;
     }
 
+    /** Mode the app asks for with Rich Capture: On(10) only for the "on" choice and a service that
+     *  takes it (re16.richon), else Auto(0). Windows: LumiaDeviceMFT 0x100262f8. */
+    public static int richMode(String preference, boolean serviceRichOn) {
+        return serviceRichOn && "on".equals(preference) ? 10 : 0;
+    }
+
+    /** True if a Rich Capture still (requested 0 or 10) stays a single picture: only HDR (3) has a
+     *  series here. With On the decision can be LowLight (7), which has no pipeline in this port
+     *  (NOT 1:1 with Windows). */
+    public static boolean richSingle(int requested, int mode, int scene) {
+        return (requested == 0 || requested == 10) && mode == requested && scene != 3;
+    }
+
     /** Null when the snapshot holds a ready three-frame HDR plan for {@code wantMode}; otherwise the reason. */
     public static String hdrReject(ByteBuffer b, int wantMode, boolean v2, int camera, long nowUs,
                                    long modeRequestedUs) {

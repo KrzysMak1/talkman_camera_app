@@ -7322,7 +7322,8 @@ public class CameraController2 extends CameraController {
                 && (camera_settings.flash_value.equals("flash_off") || allowAuto) ) {
             LumiaWindowsArc.CapturePlan selected = null;
             if (selector || llf) {
-                selected = LumiaWindowsArc.capturePlan(this, "1".equals(cameraIdS) ? 1 : 0, 0);
+                selected = LumiaWindowsArc.capturePlan(this, "1".equals(cameraIdS) ? 1 : 0,
+                        LumiaWindowsArc.richMode);
                 if (selected != null && (!(selected.mode == 9 ? llf : selector) || !fitsLumiaPlan(selected)))
                     selected = null;
             }

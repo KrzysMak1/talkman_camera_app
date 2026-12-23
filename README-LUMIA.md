@@ -133,3 +133,11 @@ Błąd v11 nie wstrzymuje renderu. Wymaga włączonego wykrywania twarzy w ustaw
 Przy `re16.shottime=1` każde zdjęcie zapisuje linię `RE16_SCENE` (tryb, scena, liczba
 klatek 3A, ISO i czas z podglądu) także wtedy, gdy plan serii nie jest pobierany.
 Scena ma sens przy włączonym Rich Capture (`rich=true`).
+
+## Rich Capture „Włączone” (re16.richon, domyślnie wyłączone)
+
+Gdy usługa zgłosi bit 9 pola height (0x200), wybór „Włączone” zostaje w zwykłym trybie
+zdjęć i żąda od 3A trybu 10 zamiast 0 (jak `LumiaDeviceMFT`): HDR w jasnych scenach bez
+progu kontrastu. Scena 7 (LowLight) nie ma u nas potoku, powstaje pojedyncze zdjęcie
+(NIE 1:1 z Windows). Bez bitu „Włączone” to jak dotąd tryb zdjęć HDR; kto miał go
+wybrany przed włączeniem propa, musi wybrać „Włączone” ponownie. Nie sprawdzone na telefonie.
