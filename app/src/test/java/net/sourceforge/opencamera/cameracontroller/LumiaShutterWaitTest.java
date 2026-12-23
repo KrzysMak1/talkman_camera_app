@@ -61,7 +61,8 @@ public final class LumiaShutterWaitTest {
     public void droppedOrOldShotIsNotTaken() {
         LumiaFocusShot shots = new LumiaFocusShot();
         int paused = shots.begin();
-        shots.drop();
+        assertTrue(shots.drop());
+        assertFalse(shots.drop());
         assertFalse(shots.claim(paused));
         int old = shots.begin();
         int current = shots.begin();

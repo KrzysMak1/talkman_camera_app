@@ -23,8 +23,11 @@ public final class LumiaFocusShot {
         return true;
     }
 
-    /** The preview was paused or closed: the waiting shot must not be taken any more. */
-    public synchronized void drop() {
+    /** The preview was paused or closed: the waiting shot must not be taken any more.
+     *  True if a shot was waiting. */
+    public synchronized boolean drop() {
+        boolean dropped = waiting != 0;
         waiting = 0;
+        return dropped;
     }
 }

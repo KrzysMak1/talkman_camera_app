@@ -22,6 +22,7 @@ import net.sourceforge.opencamera.preview.camerasurface.CameraSurface;
 import net.sourceforge.opencamera.preview.camerasurface.MySurfaceView;
 import net.sourceforge.opencamera.preview.camerasurface.MyTextureView;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.io.File;
 //import java.io.FileOutputStream;
 import java.io.IOException;
@@ -1477,7 +1478,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             debug_time = System.currentTimeMillis();
         }
         removePendingContinuousFocusReset();
-        focus_shot.drop(); // before anything below can cancel the autofocus
+        if( focus_shot.drop() ) // before anything below can cancel the autofocus
+            applicationInterface.cameraInOperation(false, false); // don't leave the UI in "taking photo"
         ring_buffer.flush(); // so we flush e.g. when switching cameras
         has_focus_area = false;
         focus_area_time = -1;
@@ -1608,6 +1610,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 Log.d(TAG, "camera not opened!");
             return;
         }
+        if( focus_shot.drop() ) // before anything below can cancel the autofocus
+            applicationInterface.cameraInOperation(false, false);
         // make sure we're into continuous video mode
         // workaround for bug on Samsung Galaxy S5 with UHD, where if the user switches to another (non-continuous-video) focus mode, then goes to Settings, then returns and records video, the preview freezes and the video is corrupted
         // so to be safe, we always reset to continuous video mode
@@ -1624,7 +1628,6 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
         }
         this.phase = PHASE_NORMAL;
-        focus_shot.drop();
         synchronized( this ) {
             take_photo_after_autofocus = false;
         }
@@ -6681,6 +6684,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 takePhotoWhenFocused(continuous_fast_burst);
             }
         }
+        else if( !skip_autofocus && !continuous_fast_burst && camera_controller.focusIsContinuous() && lumiaAssureFocus() ) {
+            if( MyDebug.LOG )
+                Log.d(TAG, "Windows assure-focus pending");
+        }
         else if( camera_controller.focusIsContinuous() ) {
             boolean optimise_for_latency = applicationInterface.optimiseFocusForLatency();
             boolean shutter_wait = !is_video && !continuous_fast_burst && camera_controller instanceof CameraController2
@@ -6769,6 +6776,66 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             takePhotoWhenFocused(continuous_fast_burst);
         }
     }
+
+    // W13 assure-focus begin
+    /* persist.vendor.camera.talkman.re16.cafwait=1: Windows FocusEngine.AssureFocusAsync for a
+     * still in continuous AF. Focused: shoot now. Searching: wait for CAF. Failed (or CAF did not
+     * finish): one single AF sweep, then shoot whatever it reports. */
+    private static final long LUMIA_ASSURE_TOTAL_MS = 5000; // Windows CaptureFocusTask CancelAfter(5000)
+    private static final long LUMIA_CAF_WAIT_MS = 2000; // NOT 1:1 with Windows: the FocusEngine CAF limit is unknown
+
+    /** Returns false when the still should follow the ordinary path. */
+    private boolean lumiaAssureFocus() {
+        if( is_video || !LumiaWindowsArc.cafWait() || !(camera_controller instanceof CameraController2)
+                || !(applicationInterface instanceof net.sourceforge.opencamera.MyApplicationInterface)
+                || ((net.sourceforge.opencamera.MyApplicationInterface)applicationInterface).getPhotoMode()
+                    != net.sourceforge.opencamera.MyApplicationInterface.PhotoMode.Standard
+                || !supportedFocusValue("focus_mode_auto") )
+            return false;
+        final CameraController2 camera = (CameraController2)camera_controller;
+        final int focus = camera.lumiaFocusState();
+        if( focus == CameraController2.LUMIA_FOCUS_FOCUSED )
+            return false;
+        final long start = SystemClock.uptimeMillis();
+        final AtomicBoolean done = new AtomicBoolean();
+        final Runnable[] watchdog = new Runnable[1];
+        final Runnable capture = () -> {
+            if( !done.compareAndSet(false, true) )
+                return;
+            reset_continuous_focus_handler.removeCallbacks(watchdog[0]);
+            if( camera_controller != camera || phase != PHASE_TAKING_PHOTO )
+                return; // closed, switched or abandoned while focusing
+            Log.i(TAG, "RE16_CAF_WAIT done ms=" + (SystemClock.uptimeMillis() - start));
+            takePhotoWhenFocused(false);
+        };
+        watchdog[0] = () -> {
+            if( !done.get() && camera_controller == camera )
+                camera.cancelAutoFocus();
+            capture.run();
+        };
+        final Runnable sweep = () -> {
+            if( done.get() || camera_controller != camera || phase != PHASE_TAKING_PHOTO )
+                return;
+            Log.i(TAG, "RE16_CAF_WAIT sweep");
+            camera.setFocusValue("focus_mode_auto");
+            autofocus_in_continuous_mode = true; // continuousFocusReset() restores CAF after the still
+            camera.lumiaAutoFocus(success -> reset_continuous_focus_handler.post(capture),
+                    Math.max(1, start + LUMIA_ASSURE_TOTAL_MS - SystemClock.uptimeMillis()));
+        };
+        Log.i(TAG, "RE16_CAF_WAIT start state=" + focus);
+        reset_continuous_focus_handler.postDelayed(watchdog[0], LUMIA_ASSURE_TOTAL_MS);
+        if( focus == CameraController2.LUMIA_FOCUS_SEARCHING ) {
+            /* post(): the controller clears its callback after calling it, so the sweep
+             * cannot be requested from inside this one */
+            camera.lumiaAutoFocus(success -> reset_continuous_focus_handler.post(success ? capture : sweep),
+                    LUMIA_CAF_WAIT_MS);
+        }
+        else {
+            sweep.run();
+        }
+        return true;
+    }
+    // W13 assure-focus end
 
     /** In continuous focus mode the autofocus callback depends on new result frames: if none arrive, cancel
      *  the autofocus, which calls the callback, so the photo is still taken.

@@ -963,6 +963,32 @@ public class CameraController2 extends CameraController {
                 && (ae == CaptureResult.CONTROL_AE_STATE_CONVERGED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED);
     }
 
+    // W13: focus state for the Windows-like assure-focus before a still.
+    public static final int LUMIA_FOCUS_FOCUSED = 0, LUMIA_FOCUS_SEARCHING = 1, LUMIA_FOCUS_FAILED = 2;
+    private volatile Integer lumiaLastAfState;
+    private long lumiaAfTimeoutMs; // 0: the ordinary autofocus timeouts
+
+    static int lumiaFocusStateOf(Integer af) {
+        if( af == null ) return LUMIA_FOCUS_FOCUSED; // no AF: Windows treats unsupported as focused
+        if( af == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED || af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED )
+            return LUMIA_FOCUS_FOCUSED;
+        if( af == CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN || af == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN )
+            return LUMIA_FOCUS_SEARCHING;
+        return LUMIA_FOCUS_FAILED;
+    }
+
+    public int lumiaFocusState() {
+        return lumiaFocusStateOf(lumiaLastAfState);
+    }
+
+    /** autoFocus() with its own time limit. */
+    public void lumiaAutoFocus(AutoFocusCallback cb, long timeoutMs) {
+        synchronized( background_camera_lock ) {
+            autoFocus(cb, true);
+            lumiaAfTimeoutMs = timeoutMs;
+        }
+    }
+
     public boolean skipStableAf() {
         long age = System.nanoTime()-fastFocusedNs;
         return age >= 0 && age <= 250000000L && fastFocusedNs != 0
@@ -6821,6 +6847,7 @@ public class CameraController2 extends CameraController {
         }
         AutoFocusCallback push_autofocus_cb = null;
         synchronized( background_camera_lock ) {
+            lumiaAfTimeoutMs = 0;
             lumiaLongAf = "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
                     && net.sourceforge.opencamera.LumiaWindowsArc.flag("persist.debug.lumia.af_wait");
             fake_precapture_torch_focus_performed = false;
@@ -7163,6 +7190,7 @@ public class CameraController2 extends CameraController {
         if( camera == null || app_is_paused )
             return null;
         if (lumia_order_fnf) LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
+        if (zslHistory != null) resetZsl(); // don't keep the press time for the next photo
         ErrorCallback error = take_picture_error_cb;
         jpeg_todo = false;
         raw_todo = false;
@@ -9317,13 +9345,16 @@ public class CameraController2 extends CameraController {
              * the dark at 15 fps) and drops any precapture trigger sent during it; let that AF
              * finish before the precapture so the pre-flash runs. */
             boolean lumia_flash_af = lumiaFlashAf();
-            long lumia_af_timeout = lumia_flash_af || lumiaLongAf ? lumia_flash_autofocus_timeout_c : autofocus_timeout_c;
+            if( af_state != null ) lumiaLastAfState = af_state;
+            long lumia_af_timeout = lumiaAfTimeoutMs > 0 ? lumiaAfTimeoutMs
+                    : lumia_flash_af || lumiaLongAf ? lumia_flash_autofocus_timeout_c : autofocus_timeout_c;
             boolean autofocus_timeout = autofocus_time_ms != -1 && System.currentTimeMillis() > autofocus_time_ms + lumia_af_timeout;
             if( MyDebug.LOG && autofocus_timeout )
                 Log.d(TAG, "autofocus timeout!");
             boolean wait_for_af = af_state != null && af_state == CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN && !autofocus_timeout;
             long shutter_wait_ns = lumiaShutterWaitNs;
-            if( shutter_wait_ns != 0 && autofocus_cb != null )
+            // lumiaAfTimeoutMs > 0: the W13 assure-focus sweep has its own limit, don't override it
+            if( shutter_wait_ns != 0 && autofocus_cb != null && lumiaAfTimeoutMs == 0 )
                 wait_for_af = LumiaShutterWait.shouldWait(af_state, (System.nanoTime()-shutter_wait_ns)/1000000,
                         lumia_flash_af || lumiaLongAf ? lumia_flash_autofocus_timeout_c : 0);
             if( wait_for_af ) {
@@ -9337,7 +9368,9 @@ public class CameraController2 extends CameraController {
                 ready_for_capture = true;
                 if( autofocus_cb != null && (!do_af_trigger_for_continuous || use_fake_precapture_mode) && focusIsContinuous() ) {
                     Integer focus_mode = previewBuilder.get(CaptureRequest.CONTROL_AF_MODE);
-                    if( focus_mode != null && focus_mode == CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE ) {
+                    // W13: a partial result without an AF state must not end the assure-focus wait
+                    if( focus_mode != null && focus_mode == CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                            && !(lumiaAfTimeoutMs > 0 && af_state == null && !autofocus_timeout) ) {
                         if( MyDebug.LOG )
                             Log.d(TAG, "call autofocus callback, as continuous mode and not focusing: " + af_state);
                         // need to check af_state != null, I received Google Play crash in 1.33 where it was null

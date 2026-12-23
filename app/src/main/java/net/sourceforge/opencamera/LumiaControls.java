@@ -69,9 +69,12 @@ public final class LumiaControls {
     }
 
     /** True on talkman when "Camera1" could only be the platform shim without the vendor parameters:
-     *  Camera.openLegacy is missing, or it failed while the camera itself was free. */
+     *  Camera.openLegacy is missing, or it failed while the camera itself was free. Always false up to
+     *  Android 12L (19.1): there a failed open must not switch the app to the Android 17 code. */
     public static boolean nativeHal1Unavailable() {
-        return "talkman".equals(android.os.Build.DEVICE) && (!hasOpenLegacy || nativeCameraOpenFailed);
+        return "talkman".equals(android.os.Build.DEVICE)
+                && android.os.Build.VERSION.SDK_INT > android.os.Build.VERSION_CODES.S_V2
+                && (!hasOpenLegacy || nativeCameraOpenFailed);
     }
 
     /** Prefer native HAL1 on talkman while the ROM supports it. */

@@ -54,6 +54,7 @@ public final class LumiaWindowsArc {
     private static volatile int timingFlags;
     static boolean backgroundEnabled() { return (timingFlags & 8)!=0; }
     public static boolean fastShot() { return (timingFlags & 2)!=0; }
+    public static boolean cafWait() { return (timingFlags & 128)!=0; }
     public static boolean timing() { return (timingFlags & 1)!=0; }
     public static void mark(String stage) {
         if (timing()) Log.i(TAG, "RE16_SHOT_TIME stage="+stage+" us="+System.nanoTime()/1000);
@@ -373,7 +374,7 @@ public final class LumiaWindowsArc {
     public static void queryWindowsFeaturesAsync(java.util.function.IntConsumer result) {
         strictModeExecutor.execute(() -> {
             int features = queryWindowsFeatures();
-            timingFlags = (features >>> 8) & 15;
+            timingFlags = (features >>> 8) & 255;
             useSingleLsc = (features & 8) != 0;
             strictRawMatch = (features & (16 | 128)) != 0;
             hwJpegAvailable = (features & 32) != 0;
@@ -384,7 +385,7 @@ public final class LumiaWindowsArc {
     public static void queryFrontStrictMatchAsync() {
         strictModeExecutor.execute(() -> {
             int features = queryWindowsFeatures();
-            timingFlags = (features >>> 8) & 15;
+            timingFlags = (features >>> 8) & 255;
             if ((features & 128) != 0) strictRawMatch = true;
         });
     }
@@ -431,7 +432,7 @@ public final class LumiaWindowsArc {
                     || r.getInt(12) != 0) return 0;
             // Width was reserved in v6. Legacy daemons return zero there.
             return (r.getInt(16) == 1 ? 1 : 0) | ((r.getInt(20) & ARC_V6_WIDTH_MASK) << 1)
-                    | ((r.getInt(24) & 127) << 8);
+                    | ((r.getInt(24) & 255) << 8);
         } catch (Exception e) {
             return 0;
         }
@@ -989,6 +990,16 @@ public final class LumiaWindowsArc {
         return c;
     }
 
+    /** W13 (W12 review 3): with rawfd the worker seals the packet memfd during the
+     *  first job and the service cannot write into it again, so a retry gets an
+     *  unsealed copy of the same packet. */
+    private static Packet retryPacket(Packet p) throws Exception {
+        Packet c = cropPacket(p, 0, p.height);
+        c.lensShading = p.lensShading;
+        c.zslFrame = p.zslFrame;
+        return c;
+    }
+
     /** Protocol v4: single still with the Windows zoom done by the original ARC scaler; output w x h NV12. */
     private static int callZoom(Packet p, FileDescriptor out, float zoom, int w, int h) throws Exception {
         FileDescriptor prm = Os.memfd_create("lumia-arc-zoom", 1);
@@ -1183,6 +1194,7 @@ public final class LumiaWindowsArc {
         }
         FileDescriptor out = null;
         Packet cropped = null;
+        Packet retry = null;
         try {
             String fast = arcFastMode();
             long boundsStart = stageStart(fast);
@@ -1207,7 +1219,8 @@ public final class LumiaWindowsArc {
             if (arcZoom && status != 0) {
                 Log.w(TAG, "ARC_SCALER_RETRY capture=" + s + " service status " + status);
                 arcZoom = false;
-                status = call(src, out);
+                retry = retryPacket(src);
+                status = call(retry, out);
             }
             int ow = arcZoom ? jw : src.width, oh = arcZoom ? jh : src.height;
             win = arcZoom ? new Rect(0, 0, ow, oh) : zoomWindow(win, p.zoom);
@@ -1231,6 +1244,7 @@ public final class LumiaWindowsArc {
         } finally {
             close(p);
             if (cropped != null) close(cropped);
+            if (retry != null) close(retry);
             if (out != null) try { Os.close(out); } catch (Exception ignored) {}
         }
     }
