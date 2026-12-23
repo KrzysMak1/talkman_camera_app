@@ -60,6 +60,34 @@ This part is always on. Waiting for a running focus scan, up to 3 seconds, is a 
 off by default (`persist.debug.lumia.shutterwait`). It is not checked against Windows. Burst
 photos can still get stuck if the camera session is lost at the same moment.
 
+## LineageOS 19.1 and 24
+
+The app is meant to behave the same on LineageOS 19.1 (Android 12L) and on a LineageOS 24
+(Android 17) port of the ROM. **Nothing on 24 has been tried on a phone yet.**
+
+19.1 has a native Camera1/HAL1 path (`Camera.openLegacy`, added by a ROM patch). Android 17 has no
+HAL1. When `openLegacy` is missing or fails, the app uses Camera2, even if Camera1 is stored in the
+settings (the stored choice is not changed). The options that only the HAL1 path applied are then
+applied through Camera2. On 19.1 with a working HAL1 this stays off; to try the Camera2 versions
+there, set `persist.debug.lumia.c2_controls` to `1`.
+
+| Area | 19.1 | 24 |
+|---|---|---|
+| AE and AWB lock, zoom option, "unity" RGB gains, resolution from Lumia options | HAL1 | Camera2; same values |
+| ISO, shutter, Kelvin, focus with the non-Windows interface | HAL1 (Windows interface: also Camera2) | Camera2 |
+| Kelvin | needs `persist.camera.talkman.windowsawb=1` | the same |
+| Metering mode (spot, centre) | HAL1 | **not available**: HAL3 cannot select the algorithm; shown as unavailable |
+| Manual focus 0–100 % (100 = infinity) | driver lens scale | linear in diopters; the positions may not match |
+| Shutter priority with automatic ISO | driver chooses ISO | ISO 800 is used |
+| Manual ISO in video (Windows interface) | HAL1 applies it | video stays on automatic ISO |
+| Zoom steps | driver table | the app's Camera2 table |
+| Contrast focus diagnostic, `cur-*` readbacks | HAL1 | not available |
+| Camera key with the app closed or the screen off | ROM patch | ROM key handler; timing differs (see the device repository) |
+| Rich Capture (ARC) | ROM service `talkman-icarosd` | the same service; without it the ordinary picture is saved and the log says `ARC_SERVICE_MISSING` |
+
+With Camera2, manual ISO limits automatic flash, and exposure compensation does nothing while
+exposure is manual. For Android 15 and newer the app keeps its controls above the system bars.
+
 ## Switches for testing
 
 Most users do not need them. They are system properties, set with `adb shell setprop <name> 1`; close and
@@ -71,6 +99,7 @@ reopen the camera afterwards.
 | `persist.debug.lumia.af_wait` | allow a longer focus time before the photo |
 | `persist.debug.lumia.winmodes_stream` | separate viewfinder and photo sessions for the native Windows sensor modes; needs the matching ROM setting |
 | `persist.debug.lumia.flash_trace` | extra flash logs |
+| `persist.debug.lumia.c2_controls` | apply the HAL1-only options through Camera2 also where HAL1 works (see above) |
 
 Image quality switches belong to the ROM and are listed in the
 [device repository](https://github.com/KrzysMak1/android_device_msft_talkman#camera-switches).
@@ -81,6 +110,7 @@ All paths are under `app/src/main/java/net/sourceforge/opencamera/`.
 
 | Path | Content |
 |---|---|
+| `LumiaCameraApi.java` | choice between Camera1 and Camera2, and the value conversions |
 | `cameracontroller/CameraController2.java` | Camera2 control: focus, flash, sessions, ZSL |
 | `preview/Preview.java` | viewfinder and the shutter sequence |
 | `LumiaWindowsArc.java` | link to the Rich Capture service of the ROM |
