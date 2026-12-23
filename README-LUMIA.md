@@ -127,3 +127,9 @@ w `CProcessor_FaceTracker::CalculateFaceWeights`. Twarze pochodzą z wyniku klat
 RAW; gdy ich nie ma, z klatki podglądu odległej o najwyżej 250 ms (NIE 1:1).
 Błąd v11 nie wstrzymuje renderu. Wymaga włączonego wykrywania twarzy w ustawieniach
 (domyślnie wyłączone, więc domyślnie nic nie jest wysyłane). Nie sprawdzone na telefonie.
+
+## Pomiar decyzji o scenie
+
+Przy `re16.shottime=1` każde zdjęcie zapisuje linię `RE16_SCENE` (tryb, scena, liczba
+klatek 3A, ISO i czas z podglądu) także wtedy, gdy plan serii nie jest pobierany.
+Scena ma sens przy włączonym Rich Capture (`rich=true`).

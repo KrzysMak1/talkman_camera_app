@@ -7309,6 +7309,10 @@ public class CameraController2 extends CameraController {
         }
 
         boolean talkman = "talkman".equals(Build.DEVICE);
+        if( talkman && !previewIsVideoMode )
+            LumiaWindowsArc.logScene(cameraIdS, camera_settings.flash_value,
+                    capture_result_has_iso ? capture_result_iso : -1,
+                    capture_result_has_exposure_time ? capture_result_exposure_time : -1);
         boolean selector = talkman && LumiaWindowsArc.hdrSelector();
         boolean llf = talkman && "0".equals(cameraIdS) && LumiaWindowsArc.lowLightFusion();
         boolean allowAuto = (selector || llf) && lumia_skip_auto_flash && !use_fake_precapture_mode;

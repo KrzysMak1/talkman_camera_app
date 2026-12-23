@@ -504,6 +504,23 @@ public final class LumiaWindowsArc {
         return new CapturePlan(mode, frames);
     }
 
+    /** B04 measurement, only with re16.shottime=1: the Windows 3A scene decision at every still,
+     *  also when no plan is asked for (flash on or auto, Rich Capture off). Query only, off the
+     *  capture thread; the iso and exposure are the preview's at the press. */
+    public static void logScene(String cameraId, String flash, int iso, long exposureNs) {
+        if (!timing()) return;
+        int camera = "1".equals(cameraId) ? 1 : 0;
+        boolean rich = richCaptureActive;
+        strictModeExecutor.execute(() -> {
+            ByteBuffer b = bracketing(camera, 0xff);
+            if (b == null || b.limit() < LIVE_HEADER + 0x34) return;
+            Log.i(TAG, "RE16_SCENE camera=" + camera + " mode=" + b.getInt(16) + " scene=" + b.getInt(20)
+                    + " state=" + b.getInt(24) + " count=" + b.getInt(LIVE_HEADER + 0x2c)
+                    + " age_us=" + (System.nanoTime() / 1000 - b.getLong(LumiaBracketPlan.TIME_US))
+                    + " rich=" + rich + " flash=" + flash + " iso=" + iso + " exposure_ns=" + exposureNs);
+        });
+    }
+
     /** TMultiframeMode for the Windows 3A (0 Auto, 1 OFF, 2 FnF, 3 HDR); 0xff = query only.
      *  Returns the raw live state or null. Runs off the UI thread. */
     private static ByteBuffer bracketing(int camera, int mode) {
