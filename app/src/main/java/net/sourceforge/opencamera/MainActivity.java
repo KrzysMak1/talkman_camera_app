@@ -5088,6 +5088,11 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             Log.d(TAG, "cameraSetup");
             debug_time = System.currentTimeMillis();
         }
+        if( preview.getCameraController() != null && !preview.usingCamera2API() && LumiaControls.nativeHal1Unavailable()
+                && applicationInterface.useCamera2() ) {
+            // Native HAL1 failed only now: switch to Camera2. The new Preview uses it, so this runs once.
+            new Handler(Looper.getMainLooper()).post(this::recreate); // keeps a capture intent
+        }
         if( preview.getCameraController() == null ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "camera controller is null");

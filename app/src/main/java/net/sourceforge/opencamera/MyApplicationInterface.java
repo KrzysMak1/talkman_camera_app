@@ -293,13 +293,9 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public boolean useCamera2() {
-        if( main_activity.supportsCamera2() ) {
-            String camera_api = sharedPreferences.getString(PreferenceKeys.CameraAPIPreferenceKey, PreferenceKeys.CameraAPIPreferenceDefault);
-            if( "preference_camera_api_camera2".equals(camera_api) ) {
-                return true;
-            }
-        }
-        return false;
+        return LumiaCameraApi.useCamera2(main_activity.supportsCamera2(),
+                sharedPreferences.getString(PreferenceKeys.CameraAPIPreferenceKey, PreferenceKeys.CameraAPIPreferenceDefault),
+                LumiaControls.nativeHal1Unavailable());
     }
 
     /** If adding extra calls to this, consider whether explicit user permission is required, and whether
