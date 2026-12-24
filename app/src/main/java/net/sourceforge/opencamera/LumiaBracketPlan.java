@@ -27,6 +27,22 @@ public final class LumiaBracketPlan {
         return requested == 0 || requested == 10 ? scene : requested;
     }
 
+    /** Mode the app asks for with Rich Capture: On(10) only for the "on" choice and a service that
+     *  takes it (re16.richon), else Auto(0). Windows: LumiaDeviceMFT 0x100262f8. */
+    public static int richMode(String preference, boolean serviceRichOn) {
+        return serviceRichOn && "on".equals(preference) ? 10 : 0;
+    }
+
+    /** True if a Rich Capture still (requested 0 or 10) stays a single picture: only HDR (3) has a
+     *  series here. With On the decision can be LowLight (7). Windows fuses nothing there: Icaros
+     *  MultiFrame_LowLight runs the single-still RAW chain on both frames and CameraApp.Native
+     *  0x1007fe10 writes the reference frame as the photo and keeps the gain x0.33 frame as
+     *  "LongExposure". The port takes only the single picture; the extra frame is not saved
+     *  (NOT 1:1 with Windows). */
+    public static boolean richSingle(int requested, int mode, int scene) {
+        return (requested == 0 || requested == 10) && mode == requested && scene != 3;
+    }
+
     /** Null when the snapshot holds a ready three-frame HDR plan for {@code wantMode}; otherwise the reason. */
     public static String hdrReject(ByteBuffer b, int wantMode, boolean v2, int camera, long nowUs,
                                    long modeRequestedUs) {

@@ -56,6 +56,16 @@ public final class LumiaWindowsArc {
     public static boolean fastShot() { return (timingFlags & 2)!=0; }
     public static boolean cafWait() { return (timingFlags & 128)!=0; }
     public static boolean timing() { return (timingFlags & 1)!=0; }
+    // v6 height bit 8: persist.vendor.camera.talkman.re16.arcface=1, the service takes a face hint (B01).
+    private static final int FEATURE_ARC_FACE = 1 << 16;
+    private static volatile boolean arcFaceAvailable;
+    // v6 height bit 9: persist.vendor.camera.talkman.re16.richon=1, the 3A takes TMultiframeMode 10 (B04a).
+    private static final int FEATURE_RICH_ON = 1 << 17;
+    private static volatile boolean richOnAvailable;
+    public static boolean richOn() { return richOnAvailable; }
+    /** Rich Capture mode of the current settings, 0 or 10 (LumiaBracketPlan.richMode). */
+    public static volatile int richMode;
+    private static final LumiaFaceHint[] faceHints = {new LumiaFaceHint(), new LumiaFaceHint()};
     public static void mark(String stage) {
         if (timing()) Log.i(TAG, "RE16_SHOT_TIME stage="+stage+" us="+System.nanoTime()/1000);
     }
@@ -96,6 +106,8 @@ public final class LumiaWindowsArc {
         int sensitivity;
         float[] lensShading;
         float zoom = 1f; // digital zoom of this capture (CONTROL_ZOOM_RATIO or SCALER_CROP_REGION)
+        long rawNs; // header words 10..11
+        float[] face; // main face as fractions of this packet's frame, or null (B01)
     }
 
     private LumiaWindowsArc() {}
@@ -272,6 +284,8 @@ public final class LumiaWindowsArc {
             }
             p.camera = camera; p.width = w; p.height = h; p.orientation = orientation != null ? orientation : 0;
             p.zoom = zoomOf(result, w, h);
+            p.rawNs = ts;
+            if (arcFaceAvailable) p.face = faceOf(result, camera, w, h, ts);
             if (ts == image.getTimestamp()) {
                 p.exposureNs = exposure;
                 p.sensitivity = iso;
@@ -378,6 +392,8 @@ public final class LumiaWindowsArc {
             useSingleLsc = (features & 8) != 0;
             strictRawMatch = (features & (16 | 128)) != 0;
             hwJpegAvailable = (features & 32) != 0;
+            arcFaceAvailable = (features & FEATURE_ARC_FACE) != 0;
+            richOnAvailable = (features & FEATURE_RICH_ON) != 0;
             result.accept(features);
         });
     }
@@ -387,6 +403,8 @@ public final class LumiaWindowsArc {
             int features = queryWindowsFeatures();
             timingFlags = (features >>> 8) & 255;
             if ((features & 128) != 0) strictRawMatch = true;
+            arcFaceAvailable = (features & FEATURE_ARC_FACE) != 0;
+            richOnAvailable = (features & FEATURE_RICH_ON) != 0;
         });
     }
 
@@ -432,7 +450,8 @@ public final class LumiaWindowsArc {
                     || r.getInt(12) != 0) return 0;
             // Width was reserved in v6. Legacy daemons return zero there.
             return (r.getInt(16) == 1 ? 1 : 0) | ((r.getInt(20) & ARC_V6_WIDTH_MASK) << 1)
-                    | ((r.getInt(24) & 255) << 8);
+                    | ((r.getInt(24) & 255) << 8)
+                    | ((r.getInt(24) & 0x300) << 8); // FEATURE_ARC_FACE, FEATURE_RICH_ON
         } catch (Exception e) {
             return 0;
         }
@@ -491,6 +510,23 @@ public final class LumiaWindowsArc {
             frames[i] = new BracketFrame(us * 1000, Math.round(factoryIso * 50f / FACTORY_BASE_ISO[camera]), ev);
         }
         return new CapturePlan(mode, frames);
+    }
+
+    /** B04 measurement, only with re16.shottime=1: the Windows 3A scene decision at every still,
+     *  also when no plan is asked for (flash on or auto, Rich Capture off). Query only, off the
+     *  capture thread; the iso and exposure are the preview's at the press. */
+    public static void logScene(String cameraId, String flash, int iso, long exposureNs) {
+        if (!timing()) return;
+        int camera = "1".equals(cameraId) ? 1 : 0;
+        boolean rich = richCaptureActive;
+        strictModeExecutor.execute(() -> {
+            ByteBuffer b = bracketing(camera, 0xff);
+            if (b == null || b.limit() < LIVE_HEADER + 0x34) return;
+            Log.i(TAG, "RE16_SCENE camera=" + camera + " mode=" + b.getInt(16) + " scene=" + b.getInt(20)
+                    + " state=" + b.getInt(24) + " count=" + b.getInt(LIVE_HEADER + 0x2c)
+                    + " age_us=" + (System.nanoTime() / 1000 - b.getLong(LumiaBracketPlan.TIME_US))
+                    + " rich=" + rich + " flash=" + flash + " iso=" + iso + " exposure_ns=" + exposureNs);
+        });
     }
 
     /** TMultiframeMode for the Windows 3A (0 Auto, 1 OFF, 2 FnF, 3 HDR); 0xff = query only.
@@ -552,7 +588,7 @@ public final class LumiaWindowsArc {
 
     /** The Windows HDR bracket for this scene: frames in Windows order
      *  (reference, darker, lighter) or null when the plan is not available.
-     *  wantMode 3: forced HDR; 0: automatic, only when the decision is HDR. */
+     *  wantMode 3: forced HDR; 0 (automatic) and 10 (Rich Capture on): only when the decision is HDR. */
     private static BracketFrame[] plan(String cameraId, int wantMode) {
         int camera = cameraId != null && cameraId.equals("1") ? 1 : 0;
         ByteBuffer b = bracketing(camera, 0xff);
@@ -560,7 +596,7 @@ public final class LumiaWindowsArc {
         int mode = b.getInt(16), state = b.getInt(24), scene = b.getInt(20);
         long nowUs = System.nanoTime() / 1000;
         long ageUs = nowUs - b.getLong(LumiaBracketPlan.TIME_US);
-        if (wantMode == 0 && mode == 0 && scene != 3) { Log.i(TAG, "RICH_CAPTURE_DECISION scene=" + scene + " -> single still"); return null; }
+        if (LumiaBracketPlan.richSingle(wantMode, mode, scene)) { Log.i(TAG, "RICH_CAPTURE_DECISION scene=" + scene + " -> single still"); return null; }
         // R14: persist.debug.lumia.autohdr_v2=1 reads the count from CBracketing and checks the series is ready
         // (r14-auto-hdr-re-20261123); off = the 9642 check on procedure+8 (the procedure mode).
         boolean v2 = flag("persist.debug.lumia.autohdr_v2");
@@ -582,7 +618,7 @@ public final class LumiaWindowsArc {
             if (us <= 0 || factoryIso <= 0) return null;
             plan[i] = new BracketFrame(us * 1000L, Math.round(factoryIso * 50f / FACTORY_BASE_ISO[camera]), ev);
         }
-        Log.i(TAG, (wantMode == 0 ? "RICH_CAPTURE_HDR " : "HDR_PLAN_WINDOWS ") + "ref " + plan[0] + " | dark " + plan[1] + " | light " + plan[2] + " state=" + state);
+        Log.i(TAG, (wantMode != 3 ? "RICH_CAPTURE_HDR " : "HDR_PLAN_WINDOWS ") + "ref " + plan[0] + " | dark " + plan[1] + " | light " + plan[2] + " state=" + state);
         return plan;
     }
 
@@ -594,7 +630,7 @@ public final class LumiaWindowsArc {
     public static volatile BracketFrame[] pendingAutoPlan;
     public static volatile BracketFrame[] lowLightFrames;
     public static BracketFrame[] takeAutoPlan() { BracketFrame[] p = pendingAutoPlan; pendingAutoPlan = null; return p; }
-    public static BracketFrame[] autoHdrPlan(String cameraId) { return plan(cameraId, 0); }
+    public static BracketFrame[] autoHdrPlan(String cameraId) { return plan(cameraId, richMode); }
     public static BracketFrame[] hdrPlan(String cameraId) { return plan(cameraId, 3); }
 
     /** Fallback HDR bracket when the live Windows CBracketing plan is unavailable.
@@ -987,6 +1023,7 @@ public final class LumiaWindowsArc {
             int w = 0; while (w < n) w += Os.pwrite(c.fd, buf, w, n - w, 56L + (long) y * rowBytes + w);
         }
         c.camera = p.camera; c.width = p.width; c.height = rows; c.orientation = p.orientation; c.zoom = p.zoom; c.flashFired = p.flashFired;
+        c.rawNs = p.rawNs; c.face = LumiaFaceHint.crop(p.face, p.height, top, rows);
         return c;
     }
 
@@ -1000,15 +1037,111 @@ public final class LumiaWindowsArc {
         return c;
     }
 
+    /** Faces reach the hint only when the service asks for them and the app's face detection is on
+     *  (off by default): without it Camera2 reports none. */
+    public static void offerPreviewFaces(String cameraId, CaptureResult result) {
+        if (!arcFaceAvailable) return;
+        Rect a = activeArray;
+        Long ns = result.get(CaptureResult.SENSOR_TIMESTAMP);
+        int[][] faces = facesOf(result);
+        if (a == null || ns == null || faces == null) return;
+        faceHints["1".equals(cameraId) ? 1 : 0].record(ns,
+                LumiaFaceHint.unzoom(faces, a.width(), a.height(), zoomRatioOf(result)), a.width(), a.height());
+    }
+
+    /** The faces of one result, or null when it was taken without face detection. */
+    private static int[][] facesOf(CaptureResult result) {
+        Integer mode = result.get(CaptureResult.STATISTICS_FACE_DETECT_MODE);
+        if (mode == null || mode == CaptureResult.STATISTICS_FACE_DETECT_MODE_OFF) return null;
+        android.hardware.camera2.params.Face[] faces = result.get(CaptureResult.STATISTICS_FACES);
+        if (faces == null) return null;
+        int[][] rects = new int[faces.length][];
+        for (int i = 0; i < faces.length; i++) {
+            Rect b = faces[i].getBounds();
+            rects[i] = new int[]{b.left, b.top, b.right, b.bottom};
+        }
+        return rects;
+    }
+
+    private static float zoomRatioOf(CaptureResult result) {
+        if (Build.VERSION.SDK_INT < 30) return 1f;
+        Float ratio = result.get(CaptureResult.CONTROL_ZOOM_RATIO);
+        return ratio == null ? 1f : ratio;
+    }
+
+    /** Main face of the RAW frame of this result, else of the nearest preview frame. */
+    private static float[] faceOf(CaptureResult result, int camera, int width, int height, long ns) {
+        try {
+            Rect a = activeArray;
+            // the RAW frame and the active array must be the same pixels
+            if (camera < 0 || camera > 1 || a == null || a.width() != width || a.height() != height) return null;
+            int[][] faces = facesOf(result);
+            boolean own = faces != null && faces.length > 0;
+            float[] box = own ? faceHints[camera].mainFace(
+                    LumiaFaceHint.unzoom(faces, width, height, zoomRatioOf(result)), width, height)
+                    : faceHints[camera].near(ns);
+            if (box != null)
+                Log.i(TAG, "RE16_ARCFACE camera=" + camera + " source=" + (own ? "raw-frame" : "preview (NOT 1:1)")
+                        + " box=" + java.util.Arrays.toString(box));
+            return box;
+        } catch (Exception e) {
+            Log.w(TAG, "RE16_ARCFACE_UNAVAILABLE " + e);
+            return null;
+        }
+    }
+
+    /** A connected socket for one render request of ref, after its face hint (protocol v11) if it
+     *  has one. A failed hint never fails the render: it goes on a new connection without it. */
+    private static LocalSocket renderSocket(Packet ref) throws java.io.IOException {
+        LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
+        boolean ready = false;
+        try {
+            connect(socket);
+            if (arcFaceAvailable && ref.face != null && !sendFace(socket, ref)) {
+                socket.close();
+                socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
+                connect(socket);
+            }
+            ready = true;
+            return socket;
+        } finally {
+            if (!ready) socket.close();
+        }
+    }
+
+    private static boolean sendFace(LocalSocket socket, Packet p) {
+        FileDescriptor fd = null;
+        try {
+            fd = Os.memfd_create("lumia-arc-face", 1);
+            writeFully(fd, LumiaFaceHint.payload(p.camera, p.rawNs, p.face), 0);
+            socket.setSoTimeout(250);
+            int seq;
+            synchronized (lock) { seq = ++sequence; }
+            socket.setFileDescriptorsForSend(new FileDescriptor[]{fd});
+            OutputStream os = socket.getOutputStream();
+            os.write(LumiaFaceHint.request(p.camera, seq));
+            os.flush();
+            byte[] reply = new byte[32];
+            boolean ok = LumiaFaceHint.accepted(reply, socket.getInputStream().read(reply), seq);
+            if (!ok) Log.w(TAG, "RE16_ARCFACE_REFUSED camera=" + p.camera);
+            return ok;
+        } catch (Exception e) {
+            Log.w(TAG, "RE16_ARCFACE_FAILED " + e);
+            return false;
+        } finally {
+            if (fd != null) try { Os.close(fd); } catch (Exception ignored) {}
+        }
+    }
+
     /** Protocol v4: single still with the Windows zoom done by the original ARC scaler; output w x h NV12. */
     private static int callZoom(Packet p, FileDescriptor out, float zoom, int w, int h) throws Exception {
         FileDescriptor prm = Os.memfd_create("lumia-arc-zoom", 1);
-        LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
+        LocalSocket socket = null;
         try {
             ByteBuffer z = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
             z.putFloat(zoom).putInt(w).putInt(h).putInt(0);
             writeFully(prm, z.array(), 0);
-            connect(socket);
+            socket = renderSocket(p);
             socket.setSoTimeout(90000);
             int seq;
             synchronized (lock) { seq = ++sequence; }
@@ -1027,16 +1160,15 @@ public final class LumiaWindowsArc {
             if (status == 0 && (r.getInt(16) != w * h * 3 / 2 || r.getInt(20) != w || r.getInt(24) != h)) return -3;
             return status;
         } finally {
-            socket.close();
+            if (socket != null) socket.close();
             try { Os.close(prm); } catch (Exception ignored) {}
         }
     }
 
     /** Multi-frame request (protocol v2): camera|mode<<8|count<<16, count packets + output. */
     private static int callFrames(Packet[] frames, int mode, FileDescriptor out, boolean artistic) throws Exception {
-        LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
+        LocalSocket socket = renderSocket(frames[0]); // the service matches the hint to this frame
         try {
-            connect(socket);
             socket.setSoTimeout(300000);
             int seq;
             synchronized (lock) { seq = ++sequence; }
@@ -1327,8 +1459,7 @@ public final class LumiaWindowsArc {
     }
 
     private static int call(Packet p, FileDescriptor out, FileDescriptor mesh) throws Exception {
-        try (LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET)) {
-            connect(socket);
+        try (LocalSocket socket = renderSocket(p)) {
             socket.setSoTimeout(90000);
             int seq;
             synchronized (lock) { seq = ++sequence; }

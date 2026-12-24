@@ -1040,15 +1040,116 @@ public class CameraController2 extends CameraController {
             if( LumiaShutterWait.stable(lumiaAfState) && now - lumiaAfStateNs <= 250000000L )
                 return false;
             if( zslHistory != null ) {
-                // the frame selected at the press may be blurred: take a fresh one
-                if( zslTime == 0 )
-                    zslPress(0); // reserve now, so takePicture() doesn't select an old frame later
-                if( zslSelected != null )
-                    zslSelected.raw.close();
-                zslSelected = null;
+                lumiaDropZslFrame();
             }
             lumiaShutterWaitNs = now;
             return true;
+        }
+    }
+
+    /** A photo waits for focus: the frame selected at the press may be blurred, take a fresh one. */
+    public void lumiaDropZslFrame() {
+        synchronized( background_camera_lock ) {
+            if( zslHistory == null )
+                return;
+            if( zslTime == 0 )
+                zslPress(0); // reserve now, so takePicture() doesn't select an old frame later
+            if( zslSelected != null )
+                zslSelected.raw.close();
+            zslSelected = null;
+        }
+    }
+
+    // re16.cafwait: lens at the hyperfocal distance for one still, see LumiaAssureFocus.
+    private Float lumiaHyperfocalTarget; // non-null: lumiaRestoreFocus() has something to undo
+    private boolean lumiaSavedHasAfMode;
+    private int lumiaSavedAfMode;
+    private float lumiaSavedFocusDistance;
+    private int lumiaAtRestFrames;
+
+    /** LENS_FOCUS_DISTANCE for the hyperfocal distance, or null if the camera can't be set to it. */
+    public Float lumiaHyperfocalDistance() {
+        int[] modes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+        boolean off = false;
+        if( modes != null ) {
+            for(int mode : modes)
+                off |= mode == CameraMetadata.CONTROL_AF_MODE_OFF;
+        }
+        return LumiaAssureFocus.usableHyperfocal(characteristics.get(CameraCharacteristics.LENS_INFO_HYPERFOCAL_DISTANCE),
+                characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE), off);
+    }
+
+    /** AF off and the lens at the hyperfocal distance, for preview and still, until
+     *  lumiaRestoreFocus(). False: nothing was changed. */
+    public boolean lumiaSetHyperfocal() {
+        synchronized( background_camera_lock ) {
+            Float target = lumiaHyperfocalDistance();
+            if( target == null || !hasCaptureSession() || lumiaHyperfocalTarget != null )
+                return false;
+            lumiaSavedHasAfMode = camera_settings.has_af_mode;
+            lumiaSavedAfMode = camera_settings.af_mode;
+            lumiaSavedFocusDistance = camera_settings.focus_distance;
+            camera_settings.has_af_mode = true;
+            camera_settings.af_mode = CameraMetadata.CONTROL_AF_MODE_OFF;
+            camera_settings.focus_distance = target; // focus_distance_manual stays the user's
+            camera_settings.setFocusMode(previewBuilder);
+            camera_settings.setFocusDistance(previewBuilder);
+            lumiaAtRestFrames = 0;
+            lumiaHyperfocalTarget = target;
+            try {
+                setRepeatingRequest();
+            }
+            catch(CameraAccessException | IllegalStateException e) {
+                MyDebug.logStackTrace(TAG, "failed to set the hyperfocal distance", e);
+                lumiaRestoreFocus();
+                return false;
+            }
+            return true;
+        }
+    }
+
+    public boolean lumiaHyperfocalSettled() {
+        synchronized( background_camera_lock ) {
+            return lumiaHyperfocalTarget != null && lumiaAtRestFrames >= LumiaAssureFocus.SETTLED_FRAMES;
+        }
+    }
+
+    /** Undoes lumiaSetHyperfocal(). Does nothing if it was not called, or the focus mode was since
+     *  changed by someone else. */
+    public void lumiaRestoreFocus() {
+        synchronized( background_camera_lock ) {
+            Float target = lumiaHyperfocalTarget;
+            lumiaHyperfocalTarget = null;
+            if( target == null || camera_settings.af_mode != CameraMetadata.CONTROL_AF_MODE_OFF
+                    || camera_settings.focus_distance != target )
+                return;
+            camera_settings.has_af_mode = lumiaSavedHasAfMode;
+            camera_settings.af_mode = lumiaSavedAfMode;
+            camera_settings.focus_distance = lumiaSavedFocusDistance;
+            if( !hasCaptureSession() )
+                return;
+            camera_settings.setFocusMode(previewBuilder);
+            camera_settings.setFocusDistance(previewBuilder);
+            try {
+                setRepeatingRequest();
+            }
+            catch(CameraAccessException | IllegalStateException e) {
+                MyDebug.logStackTrace(TAG, "failed to restore focus", e);
+            }
+        }
+    }
+
+    private void lumiaCheckHyperfocal(CaptureRequest request, CaptureResult result) {
+        synchronized( background_camera_lock ) {
+            Float target = lumiaHyperfocalTarget;
+            if( target == null )
+                return;
+            Integer lens = result.get(CaptureResult.LENS_STATE);
+            boolean matches = Integer.valueOf(CameraMetadata.CONTROL_AF_MODE_OFF).equals(request.get(CaptureRequest.CONTROL_AF_MODE))
+                    && target.equals(request.get(CaptureRequest.LENS_FOCUS_DISTANCE));
+            lumiaAtRestFrames = LumiaAssureFocus.atRest(matches,
+                    lens == null ? null : lens == CameraMetadata.LENS_STATE_MOVING,
+                    result.get(CaptureResult.LENS_FOCUS_DISTANCE), target) ? lumiaAtRestFrames + 1 : 0;
         }
     }
 
@@ -7208,6 +7309,10 @@ public class CameraController2 extends CameraController {
         }
 
         boolean talkman = "talkman".equals(Build.DEVICE);
+        if( talkman && !previewIsVideoMode )
+            LumiaWindowsArc.logScene(cameraIdS, camera_settings.flash_value,
+                    capture_result_has_iso ? capture_result_iso : -1,
+                    capture_result_has_exposure_time ? capture_result_exposure_time : -1);
         boolean selector = talkman && LumiaWindowsArc.hdrSelector();
         boolean llf = talkman && "0".equals(cameraIdS) && LumiaWindowsArc.lowLightFusion();
         boolean allowAuto = (selector || llf) && lumia_skip_auto_flash && !use_fake_precapture_mode;
@@ -7217,7 +7322,8 @@ public class CameraController2 extends CameraController {
                 && (camera_settings.flash_value.equals("flash_off") || allowAuto) ) {
             LumiaWindowsArc.CapturePlan selected = null;
             if (selector || llf) {
-                selected = LumiaWindowsArc.capturePlan(this, "1".equals(cameraIdS) ? 1 : 0, 0);
+                selected = LumiaWindowsArc.capturePlan(this, "1".equals(cameraIdS) ? 1 : 0,
+                        LumiaWindowsArc.richMode);
                 if (selected != null && (!(selected.mode == 9 ? llf : selector) || !fitsLumiaPlan(selected)))
                     selected = null;
             }
@@ -9726,6 +9832,8 @@ public class CameraController2 extends CameraController {
 
             handleStateChange(request, result);
 
+            lumiaCheckHyperfocal(request, result);
+
             handleContinuousFocusMove(result);
 
             lumiaApplyPendingLocks(result);
@@ -10138,6 +10246,8 @@ public class CameraController2 extends CameraController {
             }
             updateCachedCaptureResult(result);
             handleFaceDetection(result);
+            if( "talkman".equals(Build.DEVICE) )
+                net.sourceforge.opencamera.LumiaWindowsArc.offerPreviewFaces(cameraIdS, result);
 
             if( push_repeating_request_when_torch_off && push_repeating_request_when_torch_off_id == request && previewBuilder != null ) {
                 if( MyDebug.LOG )

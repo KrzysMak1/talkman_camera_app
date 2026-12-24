@@ -61,7 +61,7 @@
   ],
   "default": "auto",
   "implementation": "device",
-  "detail": "Oryginalna decyzja Windows (Nips3A): zwykłe zdjęcie albo seria HDR łączona przez MultiFrame_HDR. Włączone działa jak Automatyczne; brak edytora Rich Capture.",
+  "detail": "Oryginalna decyzja Windows (Nips3A): zwykłe zdjęcie albo seria HDR łączona przez MultiFrame_HDR. Włączone działa jak Automatyczne, a przy re16.richon jako tryb 10 Windows. W scenie LowLight zapisane zdjęcie to pojedyncza klatka (w Windows zdjęciem jest klatka odniesienia, bez łączenia); dodatkowej długiej ekspozycji Windows nie zapisujemy (NIE 1:1). Brak edytora Rich Capture.",
   "scope": "both",
   "native_key": null,
   "kind": "string"

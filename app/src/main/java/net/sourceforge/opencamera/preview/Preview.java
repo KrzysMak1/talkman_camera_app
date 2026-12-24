@@ -13,6 +13,7 @@ import net.sourceforge.opencamera.ToastBoxer;
 import net.sourceforge.opencamera.cameracontroller.CameraController;
 import net.sourceforge.opencamera.cameracontroller.CameraController1;
 import net.sourceforge.opencamera.cameracontroller.CameraController2;
+import net.sourceforge.opencamera.cameracontroller.LumiaAssureFocus;
 import net.sourceforge.opencamera.cameracontroller.CameraControllerException;
 import net.sourceforge.opencamera.cameracontroller.CameraControllerManager;
 import net.sourceforge.opencamera.cameracontroller.CameraControllerManager1;
@@ -22,7 +23,6 @@ import net.sourceforge.opencamera.preview.camerasurface.CameraSurface;
 import net.sourceforge.opencamera.preview.camerasurface.MySurfaceView;
 import net.sourceforge.opencamera.preview.camerasurface.MyTextureView;
 
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.io.File;
 //import java.io.FileOutputStream;
 import java.io.IOException;
@@ -1480,6 +1480,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         removePendingContinuousFocusReset();
         if( focus_shot.drop() ) // before anything below can cancel the autofocus
             applicationInterface.cameraInOperation(false, false); // don't leave the UI in "taking photo"
+        lumia_assure_camera = null; // the focus settings go away with the controller
         ring_buffer.flush(); // so we flush e.g. when switching cameras
         has_focus_area = false;
         focus_area_time = -1;
@@ -1612,6 +1613,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
         if( focus_shot.drop() ) // before anything below can cancel the autofocus
             applicationInterface.cameraInOperation(false, false);
+        lumiaAssureAbort();
         // make sure we're into continuous video mode
         // workaround for bug on Samsung Galaxy S5 with UHD, where if the user switches to another (non-continuous-video) focus mode, then goes to Settings, then returns and records video, the preview freezes and the video is corrupted
         // so to be safe, we always reset to continuous video mode
@@ -6635,6 +6637,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 Log.d(TAG, "don't take photo, preview is still opening");
             return;
         }
+        lumiaAssureAbort(); // left over only if an earlier still never finished
         this.last_take_photo_time = System.currentTimeMillis();
         applicationInterface.cameraInOperation(true, false);
         String current_ui_focus_value = getCurrentFocusValue();
@@ -6779,10 +6782,28 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
     // W13 assure-focus begin
     /* persist.vendor.camera.talkman.re16.cafwait=1: Windows FocusEngine.AssureFocusAsync for a
-     * still in continuous AF. Focused: shoot now. Searching: wait for CAF. Failed (or CAF did not
-     * finish): one single AF sweep, then shoot whatever it reports. */
-    private static final long LUMIA_ASSURE_TOTAL_MS = 5000; // Windows CaptureFocusTask CancelAfter(5000)
-    private static final long LUMIA_CAF_WAIT_MS = 2000; // NOT 1:1 with Windows: the FocusEngine CAF limit is unknown
+     * still in continuous AF, order and limits in LumiaAssureFocus. CaptureFocusTask (0x6de0f4)
+     * catches and logs what comes out of the focus call, the 5000 ms cancellation included
+     * (handler 0x6de1ec resumes after it), so the capture goes on; here the photo is always taken
+     * as well. */
+    private CameraController2 lumia_assure_camera; // non-null: the focus was changed for a still
+
+    /** Back to the focus mode from before lumiaAssureFocus(), apart from the CAF reset that the
+     *  still's callbacks do anyway. Safe to call at any time. */
+    private void lumiaAssureRestore() {
+        CameraController2 camera = lumia_assure_camera;
+        lumia_assure_camera = null;
+        if( camera != null && camera_controller == camera )
+            camera.lumiaRestoreFocus();
+    }
+
+    /** As lumiaAssureRestore(), for when no still will finish: also back to continuous AF. */
+    private void lumiaAssureAbort() {
+        if( lumia_assure_camera == null )
+            return;
+        lumiaAssureRestore();
+        continuousFocusReset();
+    }
 
     /** Returns false when the still should follow the ordinary path. */
     private boolean lumiaAssureFocus() {
@@ -6794,41 +6815,76 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             return false;
         final CameraController2 camera = (CameraController2)camera_controller;
         final int focus = camera.lumiaFocusState();
-        if( focus == CameraController2.LUMIA_FOCUS_FOCUSED )
+        final LumiaAssureFocus.Step first = LumiaAssureFocus.start(focus);
+        if( first == LumiaAssureFocus.Step.SHOOT )
             return false;
+        camera.lumiaDropZslFrame();
         final long start = SystemClock.uptimeMillis();
-        final AtomicBoolean done = new AtomicBoolean();
+        // one token for every callback below: dropped on pause and close, claimed only once
+        final int shot = focus_shot.begin();
         final Runnable[] watchdog = new Runnable[1];
         final Runnable capture = () -> {
-            if( !done.compareAndSet(false, true) )
+            if( !focus_shot.claim(shot) )
                 return;
             reset_continuous_focus_handler.removeCallbacks(watchdog[0]);
-            if( camera_controller != camera || phase != PHASE_TAKING_PHOTO )
+            if( camera_controller != camera || phase != PHASE_TAKING_PHOTO ) {
+                lumiaAssureAbort();
                 return; // closed, switched or abandoned while focusing
+            }
             Log.i(TAG, "RE16_CAF_WAIT done ms=" + (SystemClock.uptimeMillis() - start));
             takePhotoWhenFocused(false);
         };
         watchdog[0] = () -> {
-            if( !done.get() && camera_controller == camera )
+            if( focus_shot.isWaiting(shot) && camera_controller == camera )
                 camera.cancelAutoFocus();
             capture.run();
         };
+        final Runnable hyperfocal = () -> {
+            if( !camera.lumiaSetHyperfocal() ) {
+                capture.run();
+                return;
+            }
+            Log.i(TAG, "RE16_CAF_WAIT hyperfocal");
+            final long deadline = LumiaAssureFocus.settleDeadline(start, SystemClock.uptimeMillis());
+            new Runnable() {
+                @Override
+                public void run() {
+                    if( !focus_shot.isWaiting(shot) )
+                        return;
+                    if( camera_controller != camera || phase != PHASE_TAKING_PHOTO
+                            || camera.lumiaHyperfocalSettled() || SystemClock.uptimeMillis() >= deadline )
+                        capture.run();
+                    else
+                        reset_continuous_focus_handler.postDelayed(this, LumiaAssureFocus.HYPERFOCAL_POLL_MS);
+                }
+            }.run();
+        };
         final Runnable sweep = () -> {
-            if( done.get() || camera_controller != camera || phase != PHASE_TAKING_PHOTO )
+            if( !focus_shot.isWaiting(shot) || camera_controller != camera || phase != PHASE_TAKING_PHOTO )
                 return;
             Log.i(TAG, "RE16_CAF_WAIT sweep");
+            lumia_assure_camera = camera;
             camera.setFocusValue("focus_mode_auto");
             autofocus_in_continuous_mode = true; // continuousFocusReset() restores CAF after the still
-            camera.lumiaAutoFocus(success -> reset_continuous_focus_handler.post(capture),
-                    Math.max(1, start + LUMIA_ASSURE_TOTAL_MS - SystemClock.uptimeMillis()));
+            camera.lumiaAutoFocus(success -> reset_continuous_focus_handler.post(() -> {
+                        if( !focus_shot.isWaiting(shot) || camera_controller != camera || phase != PHASE_TAKING_PHOTO )
+                            return;
+                        if( LumiaAssureFocus.afterSweep(success, SystemClock.uptimeMillis() - start,
+                                camera.lumiaHyperfocalDistance()) == LumiaAssureFocus.Step.HYPERFOCAL )
+                            hyperfocal.run();
+                        else
+                            capture.run();
+                    }),
+                    Math.max(1, start + LumiaAssureFocus.TOTAL_MS - SystemClock.uptimeMillis()));
         };
         Log.i(TAG, "RE16_CAF_WAIT start state=" + focus);
-        reset_continuous_focus_handler.postDelayed(watchdog[0], LUMIA_ASSURE_TOTAL_MS);
-        if( focus == CameraController2.LUMIA_FOCUS_SEARCHING ) {
+        reset_continuous_focus_handler.postDelayed(watchdog[0], LumiaAssureFocus.TOTAL_MS);
+        if( first == LumiaAssureFocus.Step.WAIT_CAF ) {
             /* post(): the controller clears its callback after calling it, so the sweep
              * cannot be requested from inside this one */
-            camera.lumiaAutoFocus(success -> reset_continuous_focus_handler.post(success ? capture : sweep),
-                    LUMIA_CAF_WAIT_MS);
+            camera.lumiaAutoFocus(success -> reset_continuous_focus_handler.post(
+                            LumiaAssureFocus.afterCafWait(success) == LumiaAssureFocus.Step.SHOOT ? capture : sweep),
+                    LumiaAssureFocus.CAF_WAIT_MS);
         }
         else {
             sweep.run();
@@ -6890,6 +6946,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         if( camera_controller == null ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "camera not opened!");
+            lumiaAssureAbort();
             this.phase = PHASE_NORMAL;
             applicationInterface.cameraInOperation(false, false);
             return;
@@ -6897,6 +6954,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         if( !this.has_surface ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "preview surface not yet available");
+            lumiaAssureAbort();
             this.phase = PHASE_NORMAL;
             applicationInterface.cameraInOperation(false, false);
             return;
@@ -6956,6 +7014,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 if( MyDebug.LOG )
                     Log.d(TAG, "onCompleted");
                 applicationInterface.onPictureCompleted();
+                lumiaAssureRestore(); // continuousFocusReset() below then returns to CAF
                 if( !using_android_l ) {
                     //is_preview_started = false; // preview automatically stopped due to taking photo on original Camera API
                     preview_started_state = PREVIEW_NOT_STARTED; // preview automatically stopped due to taking photo on original Camera API
@@ -7123,6 +7182,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     Log.d(TAG, "count_cameraTakePicture is now: " + count_cameraTakePicture);
                 }
                 applicationInterface.onPhotoError();
+                lumiaAssureAbort();
                 phase = PHASE_NORMAL;
                 startCameraPreview(true, null);
                 applicationInterface.cameraInOperation(false, false);
