@@ -9,8 +9,9 @@ It is a fork of **[Open Camera](https://opencamera.org.uk) 1.56.2** by Mark Harm
 ("Update for release."); the full upstream history is kept and our changes are the commits on top.
 This is not a Microsoft product and not an official Open Camera release. Branch: **`talkman`**.
 
-> **Work in progress.** State of this page: 22 December 2026. The app is made for one phone and one
-> ROM. Build 9665 was used on one RM-1104. Build 9670 runs on that phone since 23 December 2026; the current source, build 9671, has not been on a phone (photos
+> **Work in progress.** State of this page: 24 December 2026. The app is made for one phone and one
+> ROM. Build 9665 was used on one RM-1104. Build 9671 runs on that phone since 24 December 2026 (photos
+> and 1080p video with both cameras
 > checked, a build with the Windows sounds and icons inside); this asset-free build was **not run on a
 > phone**.
 
@@ -51,7 +52,7 @@ This is not a Microsoft product and not an official Open Camera release. Branch:
 | Photos with both cameras, RAW/DNG, 1080p video | works on the phone |
 | Rich Capture (ARC) | works; about 7 s from the shutter to the saved file with the ROM's `arcworker` switch |
 | Continuous and touch autofocus | works; the quality depends on the ROM's autofocus switches |
-| Shutter pressed while the camera is still focusing | known bug: a blurred photo, or no photo until the app is closed. A fix is in the code, see below; not tested on a phone |
+| Shutter pressed while the camera is still focusing | known bug: a blurred photo, or no photo until the app is closed. A fix is in the code, see below; it is on the phone, but this case was not tried |
 | Flash | simple on / off; the Windows three-LED photo flash gives no light yet (kernel side) |
 | ZSL and "fast photo" | in the code, off by default, not tested on a phone |
 | Options marked inactive in the settings | not ported yet |
