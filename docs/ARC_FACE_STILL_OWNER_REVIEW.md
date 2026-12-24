@@ -1,11 +1,12 @@
-# Optional owner-only still-frame camera app review
+# Optional owner-only still-frame and FnF camera app review
 
-Follow-up to app PR #2. The review patch is in the owner's private repository, not in this public PR.
+Follow-up to app PR #2. The review patches are in the owner's private repository, not in this public PR.
 
 - Repository: `KrzysMak1/talkman-private`
 - Branch: `experiment/lineage-camera-app-still-review`
-- Commit: `27cc00162bf1d7895ac2ece25f706513d91600df`
-- Files: `camera-app-owner-review/README.md` and `camera-app-owner-review/arc-face-still.patch`
-- Intended base: app PR #2 at `61020c17404cedca87c82deade165eb0b0ffc662`.
+- Commit: `bd64968f941f5018db70e6eed5f3a23f4751bf33`
+- Instructions: `camera-app-owner-review/README.md`
+- Fresh exact App #2 base `61020c17404cedca87c82deade165eb0b0ffc662`: use only `camera-app-owner-review/arc-face-fnf-combined.patch`.
+- On the exact earlier still-only tree, use only `camera-app-owner-review/fnf-pair-delta.patch`. Do not apply both routes.
 
-Review scope: ensure current still-frame metadata is associated with its RAW image and avoid stale face hints. Three source/host tests passed, including 582 pure Java checks. Exact patch forward/inverse tree checks passed. This public note contains no implementation. No APK, ROM, actual renderer or handset test was run; no feature was enabled. Apply the review patch privately only on the stated app base. Both 19.1 and 24 still require the appropriate actual renderer and handset tests.
+Review scope: ensure current still-frame metadata is associated with its RAW image and avoid inappropriate multi-frame composition. Three still-face and four FnF source/host tests passed, including 582 and 32,161 Java checks, respectively. Exact patch forward/inverse trees passed. This public note contains no implementation. No APK, ROM, actual renderer or handset test was run and no feature was enabled. The full donor FnF tracker/worker remains unqualified; both LineageOS versions still require the appropriate actual renderer and handset tests.
