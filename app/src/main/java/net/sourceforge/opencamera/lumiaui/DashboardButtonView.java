@@ -147,7 +147,7 @@ final class DashboardButtonView extends View {
                 : highlighted ? WinPalette.SELECTED_GLYPH : WinPalette.GLYPH);
         paint.setTypeface(glyph.font.get(getContext()));
         paint.setTextSize(glyphSize);
-        final String glyphText = WinFonts.glyph(glyph.text);
+        final String glyphText = WinFonts.glyph(glyph.font, glyph.text);
         paint.getTextBounds(glyphText, 0, glyphText.length(), glyphBounds);
         // Full-res 24.11/0002, 0010 and 0043: the ink centre is 2 px towards the tip.
         float glyphY = y;

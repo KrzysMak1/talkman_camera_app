@@ -124,7 +124,7 @@ public final class CaptureButtonView extends View {
                     CaptureButtonState.STOP_RADIUS, paint);
         } else {
             paint.setTextSize(state.glyphSize);
-            final String glyphText = WinFonts.glyph(state.glyph);
+            final String glyphText = WinFonts.glyph(CaptureButtonState.GLYPH_FONT, state.glyph);
             paint.getTextBounds(glyphText, 0, glyphText.length(), glyphBounds);
             canvas.drawText(glyphText, -glyphBounds.exactCenterX(), -glyphBounds.exactCenterY(), paint);
         }

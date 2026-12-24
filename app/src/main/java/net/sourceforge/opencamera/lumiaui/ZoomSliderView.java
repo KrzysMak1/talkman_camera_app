@@ -178,7 +178,7 @@ public final class ZoomSliderView extends View {
     }
 
     private void drawButton(Canvas canvas, float x, float y, Hit button, String glyph) {
-        glyph = WinFonts.glyph(glyph);
+        glyph = WinFonts.glyph(WinFonts.CAM, glyph);
         float halfFace = px(BUTTON_FACE / 2f);
         float radius = px(BUTTON_RADIUS);
         paint.setColor(gesture == button && buttonPressed ? PRESSED_COLOR : BUTTON_COLOR);

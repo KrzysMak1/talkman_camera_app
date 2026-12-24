@@ -87,17 +87,18 @@ final class ProItemView extends View {
         paint.setTypeface(WinFonts.CAM.get(getContext()));
         paint.setTextSize(Epx.px(getContext(), ICON_SIZE));
         paint.setColor(enabled || countdown ? WinPalette.GLYPH : WinPalette.DISABLED_GLYPH);
-        drawCentred(canvas, spec.thumbGlyph, cx, Epx.px(getContext(), ICON_Y) * scale);
+        drawCentred(canvas, WinFonts.CAM, spec.thumbGlyph, cx, Epx.px(getContext(), ICON_Y) * scale);
         // value
         boolean glyph = value.cameraGlyph;
-        paint.setTypeface(glyph ? WinFonts.CAM.get(getContext()) : WinFonts.REGULAR.get(getContext()));
+        WinFonts valueFont = glyph ? WinFonts.CAM : WinFonts.REGULAR;
+        paint.setTypeface(valueFont.get(getContext()));
         paint.setTextSize(Epx.px(getContext(), glyph ? ICON_SIZE : VALUE_SIZE));
         paint.setColor(valueColor(enabled, value.dimmed, otherDialOpen));
-        drawCentred(canvas, value.label, cx, Epx.px(getContext(), VALUE_Y) * scale);
+        drawCentred(canvas, valueFont, value.label, cx, Epx.px(getContext(), VALUE_Y) * scale);
     }
 
-    private void drawCentred(Canvas canvas, String text, float cx, float cy) {
-        text = WinFonts.glyph(text);
+    private void drawCentred(Canvas canvas, WinFonts font, String text, float cx, float cy) {
+        text = WinFonts.glyph(font, text);
         paint.getTextBounds(text, 0, text.length(), bounds);
         canvas.drawText(text, cx - bounds.exactCenterX(), cy - bounds.exactCenterY(), paint);
     }
