@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.IntentSender;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
@@ -31,12 +32,15 @@ import net.sourceforge.opencamera.preview.Preview;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Scanner;
 import java.util.function.Function;
 
 /** The Lumia settings stack for the active camera. */
@@ -47,8 +51,6 @@ public final class WinSettingsActivity extends Activity {
     private static final String STABILIZATION = "stabilization";
     private static final int SELECT_FOLDER = 70;
     private static final float LANDSCAPE_PANEL_WIDTH = 320f; // wp_ss_20261124_0051
-    // About/version is injected at runtime in SettingsControl.xaml. 0004, (48,1270)–(410,1320).
-    private static final String WINDOWS_VERSION = "2017.125.41.0";
 
     private final Map<String, JSONObject> features = new LinkedHashMap<>();
     private SharedPreferences prefs;
@@ -225,13 +227,36 @@ public final class WinSettingsActivity extends Activity {
                 v -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.fromParts("package", getPackageName(), null))));
         panel.heading(getText(R.string.win_NLCommonAboutAppNameText));
-        panel.body(WINDOWS_VERSION, 0, 14, false, false);
-        panel.body(getText(R.string.win_NLNokiaCameraCopyrightNokiaCopyrightText), 0, 14, false, true);
-        panel.link(getString(R.string.win_NLCommonMSFTAboutTermsText),
-                v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.microsoft.com/servicesagreement"))));
-        panel.link(getString(R.string.win_NLCommonMSFTAboutPrivacyText),
-                v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://privacy.microsoft.com/privacystatement"))));
+        panel.body(installedVersion(), 0, 14, false, false);
+        panel.body(getText(R.string.lumia_about_project_attribution), 0, 14, false, true);
+        panel.link(getString(R.string.lumia_about_licence), v -> showProjectLicence());
+        panel.link(getString(R.string.lumia_about_project_source),
+                v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/KrzysMak1/talkman_camera_app"))));
         panel.button(getString(R.string.win_WindowsCameraSendFeedbackButtonText), 34, 14, v -> {});
+    }
+
+    private String installedVersion() {
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (version != null && !version.isEmpty()) return version;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // Own package metadata may not be available in a test environment.
+        }
+        return getString(R.string.lumia_about_version_unavailable);
+    }
+
+    private void showProjectLicence() {
+        try (InputStream stream = getAssets().open("gpl-3.0.txt");
+             Scanner scanner = new Scanner(stream, "UTF-8").useDelimiter("\\A")) {
+            if (!scanner.hasNext()) {
+                message(R.string.lumia_about_licence_unavailable);
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle(R.string.lumia_about_licence)
+                    .setMessage(scanner.next()).setPositiveButton(android.R.string.ok, null).show();
+        } catch (IOException e) {
+            message(R.string.lumia_about_licence_unavailable);
+        }
     }
 
     private String value(String id) {
