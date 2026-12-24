@@ -17,7 +17,7 @@ public final class LumiaFaceHint {
     static final int REQUEST_VERSION = 11, BYTES = 40;
     private static final int MAGIC = 0x494f5246; // "FROI"
     private static final int REQUEST_MAGIC = 0x43524154;
-    private static final int HISTORY = 16;
+    private static final int HISTORY = 64; // about 2 s at 30 fps
 
     private final LumiaFaceWeights weights = new LumiaFaceWeights();
     private final long[] times = new long[HISTORY];

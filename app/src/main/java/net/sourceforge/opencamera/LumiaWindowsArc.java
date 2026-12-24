@@ -1314,7 +1314,10 @@ public final class LumiaWindowsArc {
                 // the controller requests the no-flash frame only when this still fires the
                 // flash (flash on, or auto with FLASH_REQUIRED); the HAL does not report FIRED
                 boolean flashConfirmed = (!nf.requireFired && !flag("persist.debug.lumia.flash_guard")) || (p.flashFired && !nf.flashFired);
-                if (flashConfirmed && !nf.failed && nf.fd != null && nf.camera == p.camera && nf.width == p.width && nf.height == p.height) {
+                if (flashConfirmed && !nf.failed && nf.fd != null && nf.camera == p.camera && nf.width == p.width && nf.height == p.height
+                        && nf.rawNs > 0 && p.rawNs > 0 && nf.rawNs != p.rawNs
+                        && nf.exposureNs > 0 && p.exposureNs > 0
+                        && nf.sensitivity > 0 && p.sensitivity > 0) {
                     byte[] r = runMulti(context, jpeg, new Packet[]{nf, p}, 2, "FNF", s, start);
                     if (r != null) { close(p); return r; }
                 } else Log.w(TAG, "FNF_FALLBACK capture=" + s

@@ -6961,6 +6961,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
         if( preview_started_state == PREVIEW_IS_STARTING ) {
             // just in case?
+            lumiaAssureAbort();
             if( MyDebug.LOG )
                 Log.d(TAG, "don't take photo, preview is still opening");
             this.phase = PHASE_NORMAL;

@@ -9859,8 +9859,8 @@ public class CameraController2 extends CameraController {
                 // being from the long exposure of the previous HDR/expo burst!
             }
             else if( result.get(CaptureResult.SENSOR_SENSITIVITY) != null ) {
-                capture_result_has_iso = true;
                 capture_result_iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+                capture_result_has_iso = capture_result_iso > 0;
                 /*if( MyDebug.LOG )
                     Log.d(TAG, "capture_result_iso: " + capture_result_iso);*/
                 /*if( camera_settings.has_iso && Math.abs(camera_settings.iso - capture_result_iso) > 10 && previewBuilder != null ) {
