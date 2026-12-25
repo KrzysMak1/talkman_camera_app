@@ -187,4 +187,9 @@
     <!-- review 23.11 #8 -->
     <string name="lumia_trim_no_video">No video to trim.</string>
     <string name="lumia_trim_open_failed">Couldn’t open this video.</string>
+    <string name="lumia_about_project_attribution">Independent Lumia camera project: KrzysMak1 and contributors. Based on Open Camera by Mark Harman and contributors. GNU GPL v3 or later.</string>
+    <string name="lumia_about_licence">Licence (GPL v3+)</string>
+    <string name="lumia_about_project_source">Project source and credits</string>
+    <string name="lumia_about_version_unavailable">Version unavailable</string>
+    <string name="lumia_about_licence_unavailable">Licence text unavailable.</string>
 </resources>

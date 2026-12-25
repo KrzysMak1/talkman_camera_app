@@ -179,4 +179,9 @@
     <!-- review 23.11 #8 -->
     <string name="lumia_trim_no_video">Brak filmu do przycięcia.</string>
     <string name="lumia_trim_open_failed">Nie udało się otworzyć tego filmu.</string>
+    <string name="lumia_about_project_attribution">Niezależny projekt aparatu Lumia: KrzysMak1 i współtwórcy. Oparty na Open Camera (Mark Harman i współtwórcy). GNU GPL v3 lub nowsza.</string>
+    <string name="lumia_about_licence">Licencja (GPL v3+)</string>
+    <string name="lumia_about_project_source">Kod źródłowy i autorzy projektu</string>
+    <string name="lumia_about_version_unavailable">Wersja niedostępna</string>
+    <string name="lumia_about_licence_unavailable">Tekst licencji niedostępny.</string>
 </resources>
