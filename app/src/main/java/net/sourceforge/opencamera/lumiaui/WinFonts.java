@@ -77,6 +77,18 @@ public enum WinFonts {
         if (text == null || iconFontsAvailable()) {
             return text;
         }
+        return fallbackGlyphs(text);
+    }
+
+    /** Keep private-use glyphs when the exact face used for drawing is installed. */
+    public static String glyph(WinFonts font, String text) {
+        if (text == null || font.isFromFile()) {
+            return text;
+        }
+        return fallbackGlyphs(text);
+    }
+
+    private static String fallbackGlyphs(String text) {
         StringBuilder out = null;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);

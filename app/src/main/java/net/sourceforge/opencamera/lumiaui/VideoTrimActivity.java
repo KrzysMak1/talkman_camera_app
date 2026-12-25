@@ -277,7 +277,7 @@ public final class VideoTrimActivity extends Activity {
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(ACCENT), null,
                 new ColorDrawable(Color.WHITE)));
         TextView icon = text(ACTION_ICON_SIZE, WinFonts.MDL2);
-        icon.setText(WinFonts.glyph(glyph));
+        icon.setText(WinFonts.glyph(WinFonts.MDL2, glyph));
         button.addView(icon);
         TextView caption = text(ACTION_TEXT_SIZE, WinFonts.REGULAR);
         caption.setText(label);
