@@ -69,7 +69,7 @@ public final class FaceRawIdentityContract {
 class LumiaFaceRawIdentity(unittest.TestCase):
     def test_exact_only_production_change(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,HDR,'c44dd3ba1d57355c27a9c1b82443b8081f8f6c70','92498733e79345a43478dfc4c4a7479de8fd67fa','91a80f2307b14041d8db325ee45a8c4a28da268a','b190b587ef7e708f45f38621b38662573621ec07','bbb6e3a789718b3b6ff43a60c41ab21e96028637','78daa824136bb8d6d05d857733522958289279e2'))  # exact HDR+Artistic / HDR+Artistic+DNG composition
+        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,HDR,'c44dd3ba1d57355c27a9c1b82443b8081f8f6c70','92498733e79345a43478dfc4c4a7479de8fd67fa','91a80f2307b14041d8db325ee45a8c4a28da268a','b190b587ef7e708f45f38621b38662573621ec07','bbb6e3a789718b3b6ff43a60c41ab21e96028637','78daa824136bb8d6d05d857733522958289279e2','383c8430b9179a40031ebdde09eca322262f73ad'))  # exact HDR+Artistic / HDR+Artistic+DNG composition
     def test_actual_face_call(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'FaceRawIdentityContract.java'

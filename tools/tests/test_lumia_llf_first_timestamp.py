@@ -116,7 +116,7 @@ public final class LLFFirstTimestampContract {
 class LumiaLLFFirstTimestamp(unittest.TestCase):
     def test_exact_only_production_change(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'db7aab51f5141c0fd6a6571d94d8d2d27d809636','69fb7effe185a9f57ea464dc26dfe5a40f85cb61','72fec657ee412b83d426b9344212c77a3044d0d5'))  # exact crop ownership delta
+        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'db7aab51f5141c0fd6a6571d94d8d2d27d809636','69fb7effe185a9f57ea464dc26dfe5a40f85cb61','72fec657ee412b83d426b9344212c77a3044d0d5','9e4fc56bc9316871f61ab387575ecdf75fbf6762'))  # exact crop ownership delta
 
     def test_actual_offer_low_light_burst(self):
         with tempfile.TemporaryDirectory() as d:

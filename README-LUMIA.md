@@ -141,3 +141,23 @@ zdjęć i żąda od 3A trybu 10 zamiast 0 (jak `LumiaDeviceMFT`): HDR w jasnych 
 progu kontrastu. Scena 7 (LowLight) nie ma u nas potoku, powstaje pojedyncze zdjęcie
 (NIE 1:1 z Windows). Bez bitu „Włączone” to jak dotąd tryb zdjęć HDR; kto miał go
 wybrany przed włączeniem propa, musi wybrać „Włączone” ponownie. Nie sprawdzone na telefonie.
+
+## Łączenie klatek RAW w zwykłym zdjęciu (persist.debug.lumia.rawmerge, domyślnie wyłączone)
+
+**NIE 1:1 z Windows**, który robi zwykłe zdjęcie z jednej klatki. Zaraz po zdjęciu tylny aparat
+robi z tymi samymi ustawieniami 1–3 klatki samego RAW-u (ISO od 100: 1, od 200: 2, od 400: 3;
+łącznie najwyżej 400 ms, mniej przy małej ilości pamięci). `LumiaRawMerger` wyrównuje je do RAW-u
+zdjęcia i uśrednia tam, gdzie różnica mieści się w zmierzonym szumie; ruch zostaje z pierwszej
+klatki. Kolor, tony i odszumianie robi dalej oryginalny Windows ARC, z tym samym nagłówkiem
+pakietu, więc jego odszumianie nie wie, że szumu jest mniej, i może wygładzać za mocno.
+
+Bez zmian zostają: HDR i LLF z Rich Capture, Dynamic Flash, zdjęcia z lampą, ręczne ISO, ZSL,
+przód, wideo, JPEG z HAL i DNG. Każdy błąd kończy się zdjęciem z jednej klatki. Zdjęcie zrobione,
+zanim poprzednie się przetworzy, też jest z jednej klatki. Prop trzeba ustawić przed otwarciem aparatu:
+
+    adb shell setprop persist.debug.lumia.rawmerge 1
+    adb logcat -s LumiaRawBurst LumiaWindowsArc
+
+`RAWMERGE_APPLIED` podaje wagę, jasność i przesunięcie każdej klatki, szum i czasy.
+Nie sprawdzone na telefonie. Kolejność kroków jak w Arco (PrzemekWolw/talkman-camera, GPL-3.0) i HDR+;
+kod własny, na CPU. Testy: `LumiaRawMergerTest`, `tools/tests/test_lumia_raw_burst.py`.

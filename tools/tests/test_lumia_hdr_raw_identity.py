@@ -165,7 +165,7 @@ public final class HdrRawIdentityContract {
 class LumiaHdrRawIdentity(unittest.TestCase):
     def test_exact_only_production_change(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'2c4660e420d79415d2d5cbf373b0db3d43eb1f73','a1189ba6aaa209765ce3d6aabdbebb7678934f5f','e260de80f588483736a0a9165d2f73eca47647c0','bcb011794f64ce9f7d85a31fa20ec01d6bd8cf2b','d4d0c389c92f42dd785e4d1fcf0616458bc14f6b','936955963bb516ae63964de9644b15ba473357ad','faf8258ccd74b0605f3c8b8e261c0f86d22ead88'))  # exact face / face+Artistic / face+Artistic+DNG deltas
+        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'2c4660e420d79415d2d5cbf373b0db3d43eb1f73','a1189ba6aaa209765ce3d6aabdbebb7678934f5f','e260de80f588483736a0a9165d2f73eca47647c0','bcb011794f64ce9f7d85a31fa20ec01d6bd8cf2b','d4d0c389c92f42dd785e4d1fcf0616458bc14f6b','936955963bb516ae63964de9644b15ba473357ad','faf8258ccd74b0605f3c8b8e261c0f86d22ead88','e97253d78d680daa293b885de25f734d1bee4bf0'))  # exact face / face+Artistic / face+Artistic+DNG deltas
 
     def test_actual_offer_method(self):
         src=HARNESS.replace('ACTUAL_METHOD',offer_method())
