@@ -135,7 +135,7 @@ public final class JpegResultContract {
 class LumiaArcJpegResult(unittest.TestCase):
     def test_exact_only_production_change(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'f00b473bb62faead22e69f5a8a551da333b246e4'))  # exact file EXIF read result delta
+        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'f00b473bb62faead22e69f5a8a551da333b246e4','a7a0aac31af9712a8c6d264a202376f5bb8a9aea'))  # exact file EXIF read result delta
 
     def test_actual_jpeg_for_result_and_recycle(self):
         with tempfile.TemporaryDirectory() as d:

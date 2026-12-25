@@ -150,7 +150,7 @@ public final class WindowsDngIdentityContract {
 class LumiaWindowsDngIdentity(unittest.TestCase):
     def test_exact_only_production_change(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'1e4e9d86ca7f889cf61396f4a102d8b617396cd3','975ea8d6ee8fdd016dcb2918890b73ec9c530fcc','9ca13ba76f95d0b4cee699704f1a453c3b8bcf3c','4c25da18b4b36581030420b6278c8dbd1490b483'))  # exact LLF delta
+        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'1e4e9d86ca7f889cf61396f4a102d8b617396cd3','975ea8d6ee8fdd016dcb2918890b73ec9c530fcc','9ca13ba76f95d0b4cee699704f1a453c3b8bcf3c','4c25da18b4b36581030420b6278c8dbd1490b483','dd2f0ed6c5d86f22b356ecbca314a55f433aec9c'))  # exact LLF delta
 
     def test_actual_windows_dng_entry(self):
         with tempfile.TemporaryDirectory() as d:

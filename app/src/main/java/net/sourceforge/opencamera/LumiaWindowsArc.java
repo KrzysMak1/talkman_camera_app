@@ -1322,6 +1322,31 @@ public final class LumiaWindowsArc {
     /** Called by the background saver for each JPEG; returns the Windows-processed
      *  JPEG or the original. Never runs on the UI thread. */
     private static final Object renderLock = new Object();
+    /** NIE 1:1 z Windows (rawmerge): the packet's RAW becomes the merge of the whole burst. */
+    private static void mergeBurst(Packet p, long capture) {
+        if (p.burst == null) return;
+        FileDescriptor merged = null;
+        try {
+            merged = rawFile("lumia-arc-merged");
+            if (p.zslFrame == 0 && p.burst.merge(p.fd, p.rawNs, p.exposureNs, p.sensitivity, merged)) {
+                FileDescriptor single = p.fd;
+                p.fd = merged;
+                merged = single;
+                Log.i(TAG, "ARC_RAW_MERGED capture=" + capture);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "RAWMERGE_FALLBACK capture=" + capture + " " + e);
+        } finally {
+            if (merged != null) try { Os.close(merged); } catch (Exception ignored) {}
+            dropBurst(p);
+        }
+    }
+
+    private static void dropBurst(Packet p) {
+        if (p.burst != null) p.burst.discard();
+        p.burst = null;
+    }
+
     public static byte[] process(Context context, byte[] jpeg) {
         synchronized (renderLock) { return renderOne(context,jpeg); }
     }
@@ -1572,31 +1597,6 @@ public final class LumiaWindowsArc {
     private static void writeFully(FileDescriptor fd, byte[] b, long off) throws Exception {
         int done = 0;
         while (done < b.length) done += Os.pwrite(fd, b, done, b.length - done, off + done);
-    }
-
-    /** NIE 1:1 z Windows (rawmerge): the packet's RAW becomes the merge of the whole burst. */
-    private static void mergeBurst(Packet p, long capture) {
-        if (p.burst == null) return;
-        FileDescriptor merged = null;
-        try {
-            merged = rawFile("lumia-arc-merged");
-            if (p.zslFrame == 0 && p.burst.merge(p.fd, p.rawNs, p.exposureNs, p.sensitivity, merged)) {
-                FileDescriptor single = p.fd;
-                p.fd = merged;
-                merged = single;
-                Log.i(TAG, "ARC_RAW_MERGED capture=" + capture);
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "RAWMERGE_FALLBACK capture=" + capture + " " + e);
-        } finally {
-            if (merged != null) try { Os.close(merged); } catch (Exception ignored) {}
-            dropBurst(p);
-        }
-    }
-
-    private static void dropBurst(Packet p) {
-        if (p.burst != null) p.burst.discard();
-        p.burst = null;
     }
 
     private static void close(Packet p) {

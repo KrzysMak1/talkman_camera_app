@@ -175,7 +175,7 @@ public final class ArtisticFallbackContract {
 class LumiaHdrArtisticFallback(unittest.TestCase):
     def test_exact_only_production_change(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'73a426e1f55afea9c6887d07eaff5ebcc7d9cdd7','3c9ca0e13587d0303ad813c01a51c7ad4764ec77','1b724b8ea449440b7ecd454280a79a823686a96e','a94f65fdd68a06568af295eef0b608ea1871c110','692dc2e9d6f325fb7a8db047b94fb9296fe62aff'))  # exact later DNG identity delta
+        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'73a426e1f55afea9c6887d07eaff5ebcc7d9cdd7','3c9ca0e13587d0303ad813c01a51c7ad4764ec77','1b724b8ea449440b7ecd454280a79a823686a96e','a94f65fdd68a06568af295eef0b608ea1871c110','692dc2e9d6f325fb7a8db047b94fb9296fe62aff','511a06f430059abda7ffc08fb28dd5575d641226'))  # exact later DNG identity delta
     def test_actual_run_multi(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'ArtisticFallbackContract.java'
