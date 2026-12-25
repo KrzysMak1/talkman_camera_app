@@ -336,6 +336,13 @@ public class CameraController2 extends CameraController {
     private int lumia_precapture_out_frames = 0;
     private long lumia_precapture_last_frame = -1;
     private LumiaPrecapture lumiaPrecapture;
+    private final LumiaFlashSettle lumiaFlashSettle = new LumiaFlashSettle();
+    private volatile LumiaSettleWait lumiaSettleWait; // non-null while a flash photo waits for AE, before its precapture
+
+    private static final class LumiaSettleWait {
+        final boolean ambientDone; // the no-flash frame has been taken, only the precapture is left
+        LumiaSettleWait(boolean ambientDone) { this.ambientDone = ambientDone; }
+    }
     private CaptureRequest lumiaPrecaptureStart;
     private boolean lumiaFreshFlashStill;
     private boolean lumiaFlashTrace;
@@ -1685,7 +1692,7 @@ public class CameraController2 extends CameraController {
         } else if (ordered) {
             Log.i(TAG, "FNF_AMBIENT_COMPLETE frame=" + result.getFrameNumber()
                     + " flash=" + result.get(CaptureResult.FLASH_STATE));
-            runPrecapture();
+            startLumiaPrecapture(true); // the manual exposure of this frame can unsettle AE
         }
     }
 
@@ -2329,6 +2336,8 @@ public class CameraController2 extends CameraController {
                 LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
             lumiaPrecapture = null;
             lumiaPrecaptureStart = null;
+            dropLumiaSettleWait();
+            lumiaFlashSettle.reset();
         }
         synchronized (lumia_fnf_lock) {
             if (lumia_order_fnf) {
@@ -6822,6 +6831,7 @@ public class CameraController2 extends CameraController {
 
     public void stopPreview(boolean close_capture_session) {
         synchronized( background_camera_lock ) {
+            if (close_capture_session) dropLumiaSettleWait();
             lumiaViewfinderPaused = true;
             if (zslHistory != null && picture_cb == null) resetZsl();
             if( !hasCaptureSession() ) {
@@ -8515,6 +8525,63 @@ public class CameraController2 extends CameraController {
         }
     }
 
+    /** Starts the flash sequence once AE has settled in the flash mode with the focus light out. */
+    private void startLumiaPrecapture(boolean ambientDone) {
+        final LumiaSettleWait token = new LumiaSettleWait(ambientDone);
+        boolean wait = false;
+        synchronized (background_camera_lock) {
+            if (guardLumiaFlash() && hasCaptureSession() && sessionType == SessionType.SESSIONTYPE_NORMAL
+                    && !camera_settings.has_iso) {
+                boolean focusLight = lumia_af_flash_suppressed;
+                if (focusLight) {
+                    // turn the focus light off now: AE has to see the scene that the pre-flash starts from
+                    lumia_af_flash_suppressed = false;
+                    camera_settings.setupBuilder(previewBuilder, false);
+                }
+                Integer mode = previewBuilder.get(CaptureRequest.CONTROL_AE_MODE);
+                wait = mode != null && mode != CameraMetadata.CONTROL_AE_MODE_OFF
+                        && (focusLight || !lumiaFlashSettle.isSettled(mode));
+                if (wait && focusLight) {
+                    try {
+                        setRepeatingRequest();
+                    } catch (CameraAccessException | IllegalStateException e) {
+                        Log.w(TAG, "Lumia flash: could not turn the focus light off", e);
+                        wait = false;
+                    }
+                }
+                if (wait) {
+                    lumiaSettleWait = token;
+                    Log.i(TAG, "LUMIA_FLASH_SETTLE_WAIT focusLight=" + focusLight + " ambientDone=" + ambientDone);
+                    handler.postDelayed(() -> finishLumiaSettle(token, false), LumiaFlashSettle.LIMIT_MS);
+                }
+            }
+        }
+        if (!wait && (ambientDone || !queueAmbientBeforePrecapture())) runPrecapture();
+    }
+
+    /** Call it with the lock held, before lumia_fnf_capture changes. */
+    private void dropLumiaSettleWait() {
+        LumiaSettleWait token = lumiaSettleWait;
+        lumiaSettleWait = null;
+        if (token != null && token.ambientDone && lumia_order_fnf)
+            LumiaWindowsArc.discardRawNoFlash(lumia_fnf_capture);
+    }
+
+    private void finishLumiaSettle(LumiaSettleWait token, boolean settled) {
+        synchronized (background_camera_lock) {
+            if (token == null || lumiaSettleWait != token) return;
+            lumiaSettleWait = null;
+            if (!token.ambientDone) {
+                // the values from takePicture() may come from a preview lit by the focus light
+                lumia_ambient_exposure = capture_result_has_exposure_time ? capture_result_exposure_time : -1;
+                lumia_ambient_iso = capture_result_has_iso ? capture_result_iso : -1;
+                lumia_ambient_frame = capture_result_has_frame_duration ? capture_result_frame_duration : -1;
+            }
+        }
+        Log.i(TAG, "LUMIA_FLASH_SETTLE_DONE settled=" + settled);
+        if (token.ambientDone || !queueAmbientBeforePrecapture()) runPrecapture();
+    }
+
     private void runPrecapture() {
         if( MyDebug.LOG )
             Log.d(TAG, "runPrecapture");
@@ -8798,6 +8865,7 @@ public class CameraController2 extends CameraController {
             this.take_picture_error_cb = error;
             lumiaPrecapture = null;
             lumiaPrecaptureStart = null;
+            dropLumiaSettleWait();
             lumiaFreshFlashStill = false;
             if (lumia_capture_plan != null) resetLumiaBracket();
             lumia_skip_auto_flash = false;
@@ -8906,7 +8974,7 @@ public class CameraController2 extends CameraController {
             runFakePrecapture();
         }
         else if( call_runPrecapture ) {
-            if (!queueAmbientBeforePrecapture()) runPrecapture();
+            startLumiaPrecapture(false);
         }
         if( MyDebug.LOG ) {
             Log.d(TAG, "takePicture() took: " + (System.currentTimeMillis() - debug_time));
@@ -9451,6 +9519,16 @@ public class CameraController2 extends CameraController {
              * the dark at 15 fps) and drops any precapture trigger sent during it; let that AF
              * finish before the precapture so the pre-flash runs. */
             boolean lumia_flash_af = lumiaFlashAf();
+            lumiaFlashSettle.add(result.getFrameNumber(), result.get(CaptureResult.CONTROL_AE_MODE),
+                    ae_state, result.get(CaptureResult.FLASH_STATE));
+            final LumiaSettleWait settleWait = lumiaSettleWait;
+            if (settleWait != null) {
+                final CaptureRequest.Builder preview = previewBuilder;
+                Integer flashMode = preview == null ? null : preview.get(CaptureRequest.CONTROL_AE_MODE);
+                // posted, so that the cached exposure is the one of this result
+                if (flashMode != null && lumiaFlashSettle.isSettled(flashMode))
+                    handler.post(() -> finishLumiaSettle(settleWait, true));
+            }
             if( af_state != null ) lumiaLastAfState = af_state;
             long lumia_af_timeout = lumiaAfTimeoutMs > 0 ? lumiaAfTimeoutMs
                     : lumia_flash_af || lumiaLongAf ? lumia_flash_autofocus_timeout_c : autofocus_timeout_c;
