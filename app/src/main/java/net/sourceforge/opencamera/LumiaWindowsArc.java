@@ -108,6 +108,7 @@ public final class LumiaWindowsArc {
         float zoom = 1f; // digital zoom of this capture (CONTROL_ZOOM_RATIO or SCALER_CROP_REGION)
         long rawNs; // header words 10..11
         float[] face; // main face as fractions of this packet's frame, or null (B01)
+        LumiaRawBurst burst; // more RAW frames of this photo, or null (rawmerge)
     }
 
     private LumiaWindowsArc() {}
@@ -156,6 +157,8 @@ public final class LumiaWindowsArc {
             return;
         }
         Packet p = makePacket(image, result, cameraId, s);
+        p.burst = LumiaRawBurst.claim();
+        if (p.failed || p.camera != 0) dropBurst(p);
         synchronized (lock) {
             close(packets.put(s, p));
             lock.notifyAll();
@@ -1358,6 +1361,7 @@ public final class LumiaWindowsArc {
                 close(nf);
             }
         }
+        mergeBurst(p, s);
         FileDescriptor out = null;
         Packet cropped = null;
         Packet retry = null;
@@ -1570,7 +1574,33 @@ public final class LumiaWindowsArc {
         while (done < b.length) done += Os.pwrite(fd, b, done, b.length - done, off + done);
     }
 
+    /** NIE 1:1 z Windows (rawmerge): the packet's RAW becomes the merge of the whole burst. */
+    private static void mergeBurst(Packet p, long capture) {
+        if (p.burst == null) return;
+        FileDescriptor merged = null;
+        try {
+            merged = rawFile("lumia-arc-merged");
+            if (p.zslFrame == 0 && p.burst.merge(p.fd, p.rawNs, p.exposureNs, p.sensitivity, merged)) {
+                FileDescriptor single = p.fd;
+                p.fd = merged;
+                merged = single;
+                Log.i(TAG, "ARC_RAW_MERGED capture=" + capture);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "RAWMERGE_FALLBACK capture=" + capture + " " + e);
+        } finally {
+            if (merged != null) try { Os.close(merged); } catch (Exception ignored) {}
+            dropBurst(p);
+        }
+    }
+
+    private static void dropBurst(Packet p) {
+        if (p.burst != null) p.burst.discard();
+        p.burst = null;
+    }
+
     private static void close(Packet p) {
+        if (p != null) dropBurst(p);
         if (p != null && p.fd != null) {
             try { Os.close(p.fd); } catch (Exception ignored) {}
             p.fd = null;
