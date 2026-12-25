@@ -1,0 +1,3 @@
+# Optional owner-only current app ISO and save review
+
+Private repository `talkman-private`, branch `experiment/camera-parallel-current-review`, commit `c7fc22f1d35c0bb34d88c2f59f65b75c401bf286`, directory `camera-parallel-review/round7/README.md`. Exact current App composition or delta from earlier staged App review. High ISO metadata and crop/scale fallback ownership changes; selected source/host suites 27/27 and 3,211,215 neutral Java/C pack/decoder vectors. No protected implementation or derived payload included here. No actual JPEG, device, native renderer, APK, ROM or measured optical test.
