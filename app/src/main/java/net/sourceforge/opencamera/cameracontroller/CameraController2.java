@@ -1436,7 +1436,7 @@ public class CameraController2 extends CameraController {
             synchronized( background_camera_lock ) {
                 // synchronize just to be safe?
                 capture_results.clear();
-                if (zslStandard) for (Image pending : images) pending.close();
+                for (Image pending : images) pending.close();
                 images.clear();
             }
         }

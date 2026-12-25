@@ -27,6 +27,21 @@ public class LumiaArcWordTest {
     }
 
     @Test
+    public void evOnlyRetainsValidSixteenBitIsoBelowAwbNibble() {
+        assertEquals(0xE5061388, LumiaArcWord.pack(5000, 6, 1));
+        assertEquals(0xE5FA1FFF, LumiaArcWord.pack(8191, -6, -1));
+    }
+
+    @Test
+    public void unrepresentableExposureOrAwbKeepsPlainIso() {
+        assertEquals(8192, LumiaArcWord.pack(8192, 6, -1));
+        assertEquals(9000, LumiaArcWord.pack(9000, -6, 4));
+        assertEquals(51200, LumiaArcWord.pack(51200, 127, 2));
+        assertEquals(65535, LumiaArcWord.pack(65535, -127, -1));
+        assertEquals(9000, LumiaArcWord.pack(9000, 0, 4));
+    }
+
+    @Test
     public void camera2AwbToWindows() {
         // CaptureRequest.CONTROL_AWB_MODE_*: AUTO 1, INCANDESCENT 2, FLUORESCENT 3, WARM_FLUORESCENT 4, DAYLIGHT 5,
         // CLOUDY_DAYLIGHT 6, TWILIGHT 7, SHADE 8, OFF 0

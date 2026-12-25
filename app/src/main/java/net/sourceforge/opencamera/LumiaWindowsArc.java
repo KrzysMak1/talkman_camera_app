@@ -196,7 +196,21 @@ public final class LumiaWindowsArc {
         long s;
         synchronized (lock) { s = serial; }
         java.util.List<Packet> list = new java.util.ArrayList<>();
-        for (int i = 0; i < images.size(); i++) list.add(makePacket(images.get(i), results.get(i), cameraId, s));
+        boolean valid = images.size() == 3 && results.size() == 3;
+        long previousTimestamp = 0;
+        for (int i = 0; valid && i < 3; i++) {
+            Image image = images.get(i);
+            CaptureResult result = results.get(i);
+            long timestamp = image != null ? image.getTimestamp() : 0;
+            Long metadataTimestamp = result != null ? result.get(CaptureResult.SENSOR_TIMESTAMP) : null;
+            valid = timestamp > previousTimestamp && metadataTimestamp != null && timestamp == metadataTimestamp;
+            previousTimestamp = timestamp;
+        }
+        if (valid) {
+            for (int i = 0; i < images.size(); i++) list.add(makePacket(images.get(i), results.get(i), cameraId, s));
+        } else {
+            Log.w(TAG, "HDR_FALLBACK capture=" + s + " invalid RAW bracket identity");
+        }
         synchronized (lock) {
             bursts.put(s, list);
             lock.notifyAll();
@@ -285,7 +299,7 @@ public final class LumiaWindowsArc {
             p.camera = camera; p.width = w; p.height = h; p.orientation = orientation != null ? orientation : 0;
             p.zoom = zoomOf(result, w, h);
             p.rawNs = ts;
-            if (arcFaceAvailable) p.face = faceOf(result, camera, w, h, ts);
+            if (arcFaceAvailable && ts > 0 && ts == image.getTimestamp()) p.face = faceOf(result, camera, w, h, ts);
             if (ts == image.getTimestamp()) {
                 p.exposureNs = exposure;
                 p.sensitivity = iso;
@@ -680,7 +694,7 @@ public final class LumiaWindowsArc {
         long capture;
         synchronized (lock) { capture = serial; }
         java.util.List<Packet> packets = new java.util.ArrayList<>(2);
-        long previousTimestamp = -1;
+        long previousTimestamp = 0;
         for (int i = 0; i < 2; i++) {
             RawImage raw = images.get(i);
             long ts = raw.getImage().getTimestamp();
@@ -758,13 +772,20 @@ public final class LumiaWindowsArc {
             byte[] result = encodeWindow(context, out, ref.width, ref.height, win, jw, jh, 0,
                     baseJpeg, source, rotated ? ref.orientation : 0, flash, fast, s, what);
             if (artistic) {
-                long size = Os.fstat(out).st_size;
-                if (size == 2L * outBytes) {
-                    byte[] art = encodeWindow(context, out, ref.width, ref.height, win, jw, jh, outBytes,
-                            baseJpeg, source, rotated ? ref.orientation : 0, flash, fast, s, "Artistic");
+                byte[] art = null;
+                try {
+                    long size = Os.fstat(out).st_size;
+                    if (size == 2L * outBytes) {
+                        art = encodeWindow(context, out, ref.width, ref.height, win, jw, jh, outBytes,
+                                baseJpeg, source, rotated ? ref.orientation : 0, flash, fast, s, "Artistic");
+                    } else Log.i(TAG, "HDR_ARTISTIC capture=" + s + " none (service returned Natural only)");
+                } catch (Exception e) {
+                    Log.w(TAG, "HDR_ARTISTIC_FALLBACK capture=" + s + " Natural only " + e);
+                }
+                if (art != null) {
                     artisticOf.put(result, art);
                     Log.i(TAG, "HDR_ARTISTIC capture=" + s + " bytes=" + art.length);
-                } else Log.i(TAG, "HDR_ARTISTIC capture=" + s + " none (service returned Natural only)");
+                }
             }
             Log.i(TAG, what + "_APPLIED capture=" + s + " camera=" + ref.camera + " frames=" + frames.length + " window=" + win.toShortString()
                     + " bytes=" + result.length + " ms=" + (System.currentTimeMillis() - start));
@@ -1011,20 +1032,26 @@ public final class LumiaWindowsArc {
         ByteBuffer h = ByteBuffer.wrap(hd).order(ByteOrder.LITTLE_ENDIAN);
         h.putInt(12, rows).putInt(36, rowBytes * rows);
         Packet c = new Packet();
-        c.fd = rawFile("lumia-arc-raw169");
-        c.bytes = 56 + rowBytes * rows;
-        Os.ftruncate(c.fd, c.bytes);
-        writeFully(c.fd, hd, 0);
-        byte[] buf = new byte[rowBytes * 64];
-        for (int y = 0; y < rows; y += 64) {
-            int n = Math.min(64, rows - y) * rowBytes, done = 0;
-            long from = 56L + (long) (top + y) * rowBytes;
-            while (done < n) { int r = Os.pread(p.fd, buf, done, n - done, from + done); if (r <= 0) throw new IllegalStateException("short RAW"); done += r; }
-            int w = 0; while (w < n) w += Os.pwrite(c.fd, buf, w, n - w, 56L + (long) y * rowBytes + w);
+        boolean complete = false;
+        try {
+            c.fd = rawFile("lumia-arc-raw169");
+            c.bytes = 56 + rowBytes * rows;
+            Os.ftruncate(c.fd, c.bytes);
+            writeFully(c.fd, hd, 0);
+            byte[] buf = new byte[rowBytes * 64];
+            for (int y = 0; y < rows; y += 64) {
+                int n = Math.min(64, rows - y) * rowBytes, done = 0;
+                long from = 56L + (long) (top + y) * rowBytes;
+                while (done < n) { int r = Os.pread(p.fd, buf, done, n - done, from + done); if (r <= 0) throw new IllegalStateException("short RAW"); done += r; }
+                int w = 0; while (w < n) w += Os.pwrite(c.fd, buf, w, n - w, 56L + (long) y * rowBytes + w);
+            }
+            c.camera = p.camera; c.width = p.width; c.height = rows; c.orientation = p.orientation; c.zoom = p.zoom; c.flashFired = p.flashFired;
+            c.rawNs = p.rawNs; c.face = LumiaFaceHint.crop(p.face, p.height, top, rows);
+            complete = true;
+            return c;
+        } finally {
+            if (!complete) close(c);
         }
-        c.camera = p.camera; c.width = p.width; c.height = rows; c.orientation = p.orientation; c.zoom = p.zoom; c.flashFired = p.flashFired;
-        c.rawNs = p.rawNs; c.face = LumiaFaceHint.crop(p.face, p.height, top, rows);
-        return c;
     }
 
     /** W13 (W12 review 3): with rawfd the worker seals the packet memfd during the
@@ -1279,8 +1306,12 @@ public final class LumiaWindowsArc {
         stage(started, capture, render, "decode_scale");
         started = stageStart(fast);
         ByteArrayOutputStream out = new ByteArrayOutputStream(8 << 20);
-        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, out);
-        scaled.recycle();
+        try {
+            if (!scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, out))
+                throw new IllegalStateException("encode scaled");
+        } finally {
+            scaled.recycle();
+        }
         stage(started, capture, render, "bitmap_jpeg");
         return out.toByteArray();
     }
@@ -1389,6 +1420,8 @@ public final class LumiaWindowsArc {
      *  Make/Model), or null to keep DngCreator. Must run off the UI thread, before the image is closed. */
     public static byte[] windowsDng(Image image, CaptureResult result, String cameraId) {
         if (Looper.myLooper() == Looper.getMainLooper() || image == null || result == null || cameraId == null) return null;
+        Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
+        if (timestamp == null || timestamp <= 0 || timestamp != image.getTimestamp()) return null;
         long start = System.currentTimeMillis();
         Packet p = makePacket(image, result, cameraId, 0);
         FileDescriptor out = null;
@@ -1517,10 +1550,13 @@ public final class LumiaWindowsArc {
             zslExif(src, singleRaw);
             LumiaArcJpeg.copyTags(src, dst, rotation, flash, exposureNs, sensitivity);
             dst.saveAttributes();
-            byte[] all = new byte[(int) tmp.length()];
+            long length = tmp.length();
+            if (length <= 0 || length > Integer.MAX_VALUE)
+                throw new IllegalStateException("invalid EXIF JPEG length");
+            byte[] all = new byte[(int) length];
             try (FileInputStream in = new FileInputStream(tmp)) {
                 int done = 0;
-                while (done < all.length) { int n = in.read(all, done, all.length - done); if (n <= 0) break; done += n; }
+                while (done < all.length) { int n = in.read(all, done, all.length - done); if (n <= 0) throw new IllegalStateException("short EXIF JPEG"); done += n; }
             }
             return all;
         } finally {

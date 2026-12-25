@@ -12,6 +12,9 @@ public final class LumiaArcWord {
 
     /** awbMode < 1 (auto or none): no AWB field. sixths 0: no EV field. */
     public static int pack(int iso, int sixths, int awbMode) {
+        // With the EV marker, bits 12..15 >= 2 would be decoded as AWB, not ISO.
+        if (iso >= 0x2000 && iso <= 0xffff)
+            return iso;
         boolean awb = awbMode >= 1 && awbMode <= 14 && iso > 0 && iso < 0x1000;
         sixths = Math.max(-127, Math.min(127, sixths));
         if( sixths == 0 && !awb )
