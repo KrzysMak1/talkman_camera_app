@@ -2,6 +2,7 @@ package net.sourceforge.opencamera.cameracontroller;
 
 import net.sourceforge.opencamera.HDRProcessor;
 import net.sourceforge.opencamera.LumiaWindowsArc;
+import net.sourceforge.opencamera.LumiaNrMotion;
 import net.sourceforge.opencamera.MyDebug;
 
 import java.nio.ByteBuffer;
@@ -246,6 +247,13 @@ public class CameraController2 extends CameraController {
     private float focus_bracketing_target_distance = 0.0f;
     private boolean focus_bracketing_add_infinity = false;
     // for BURSTTYPE_NORMAL:
+    // Optional live device movement observer from Preview, not camera state.
+    private volatile LumiaNrMotion lumiaNrMotion;
+
+    public void setLumiaNrMotion(LumiaNrMotion motion) {
+        this.lumiaNrMotion = motion;
+    }
+
     private boolean burst_for_noise_reduction; // chooses number of burst images and other settings for Open Camera's noise reduction (NR) photo mode
     private boolean noise_reduction_low_light; // if burst_for_noise_reduction==true, whether to optimise for low light scenes
     private int burst_requested_n_images; // if burst_for_noise_reduction==false, this gives the number of images for the burst
@@ -8333,6 +8341,20 @@ public class CameraController2 extends CameraController {
                             if( MyDebug.LOG )
                                 Log.d(TAG, "optimise for dark scene");
                             n_burst = noise_reduction_low_light ? N_IMAGES_NR_DARK_LOW_LIGHT : N_IMAGES_NR_DARK;
+                            final LumiaNrMotion nrMotion = lumiaNrMotion;
+                            // Explicit experiment only for ordinary rear stock JPEG NR Low Light.
+                            // Never change Windows ARC, other modes, exposure or manual settings.
+                            if( nrMotion != null && noise_reduction_low_light &&
+                                    burst_type == BurstType.BURSTTYPE_NORMAL && !continuing_fast_burst &&
+                                    !previewIsVideoMode && !raw_todo && !camera_settings.has_iso &&
+                                    "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS) &&
+                                    sessionType == SessionType.SESSIONTYPE_NORMAL &&
+                                    "flash_off".equals(camera_settings.flash_value) &&
+                                    !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                                    !LumiaWindowsArc.enabled(context) ) {
+                                n_burst = nrMotion.capFrames(n_burst, N_IMAGES_NR_DARK,
+                                        SystemClock.elapsedRealtimeNanos());
+                            }
                             // Versions previous to 1.51 would switch to manual mode and overexpose in bright scenes; however on more modern devices such as Samsung and
                             // Pixels, this means that we lose the benefit of manufacturer algorithms creating a worse result. So we're better off staying in auto mode.
                             // (Even on old versions, we didn't do this for OnePlus devices, due to bug on OnePlus 3T where manual mode can't be set above 800, so this
