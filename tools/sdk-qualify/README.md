@@ -1,9 +1,17 @@
 # Owner-local exact camera app build and source-level SDK verification
 
-This helper qualifies the exact reviewed application source **App #29**:
+This helper qualifies either of two exact reviewed application source pins.
+The default remains **App #29**; select App #31 explicitly to include its
+optional coherent preview ISO/exposure overlay. The labels are fixed choices,
+not arbitrary branches or Git refs.
 
-- Commit `319fa456826a41c37afc700ee06048d3a3a181f2`
-- Tree `f89461efd19d8005dcccfc84a4e8509fcdc3b899`
+| `--source` | Immutable commit | Exact tree |
+| --- | --- | --- |
+| `29` (default) | `319fa456826a41c37afc700ee06048d3a3a181f2` | `f89461efd19d8005dcccfc84a4e8509fcdc3b899` |
+| `31` | `db0fd4c1b48dd172741682bf8444e998c58b62c7` | `bc96bd46be2e6e746dc134d11f4167501390d0fd` |
+
+Both reviewed pins have identical manifest, SDK/Gradle configuration and
+wrapper bytes:
 - Application ID `org.lineageos.lumiacamera`, manifest versionCode 9674,
   minSdk 24, compileSdk/targetSdk 36.
 - Existing Gradle Wrapper 8.13, AGP 8.13.2, JDK 17 toolchain (automatic JDK
@@ -23,7 +31,8 @@ resolved tools before a successful build.
 
 Keep the helper in the newer tools checkout and use a separate clean
 detached checkout of the exact source pin (the helper itself is not part
-of #29). From the repository with that commit available:
+of #29; use this updated helper for either checkout). From the repository with
+the selected commit available:
 
 ```sh
 git worktree add --detach /your/path/talkman-camera-app29 319fa456826a41c37afc700ee06048d3a3a181f2
@@ -33,17 +42,32 @@ export ANDROID_HOME=/your/path/android-sdk
 python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app29
 ```
 
+For the optional App #31 source, explicitly select its immutable pin:
+
+```sh
+git worktree add --detach /your/path/talkman-camera-app31 db0fd4c1b48dd172741682bf8444e998c58b62c7
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app31 --source 31
+```
+
 The default is **check-only**: exact HEAD/tree, clean worktree, tracked
 build config/wrapper bytes, no skip-worktree/assume-unchanged entries,
 SDK package presence/version, JDK17. It never invokes Gradle, signs or
 installs anything. Use the clean worktree without a local.properties SDK
 override; this helper selects the explicit environment SDK. If
-ANDROID_SDK_ROOT is also set, it must agree.
+ANDROID_SDK_ROOT is also set, it must agree. The selected pin is reported in
+JSON and checked again before the dry run, after it, and after the actual
+build; no arbitrary commit selection or source fallback.
 
 When ready for a real local compile, explicitly add `--build`:
 
 ```sh
 python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app29 --build
+```
+
+For App #31, keep its explicit selection in the build command:
+
+```sh
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app31 --source 31 --build
 ```
 
 Gradle runs the existing pinned wrapper with no daemon, forced task rerun
@@ -95,6 +119,7 @@ cd tools/sdk-qualify && python -B -m unittest -v test_qualify
 ```
 
 These exercise actual local git source checks against a temporary ordinary
-fixture, JDK version parsing, Gradle command/dry-run planning, and unsigned
+fixture, explicit immutable pin selection/default and source recheck ordering,
+JDK version parsing, Gradle command/dry-run planning, and unsigned
 ZIP/badging logic on ordinary synthetic archives. They do not execute
 Gradle, an Android compiler, APK packaging, signer, or any device action.
