@@ -2219,6 +2219,22 @@ public class HDRProcessor {
         return new BrightenFactors(gain, low_x, mid_x, gamma);
     }
 
+    /** Reuse the stock continuous piecewise gain/gamma curve with a lower target.
+     * This is a JPEG-derived histogram experiment, not RAW highlight recovery. */
+    static BrightenFactors qualifyNrHighlights(BrightenFactors stock, int[] histogram,
+                                              int iso, long exposureTime, int brightness,
+                                              int maxBrightness, boolean enabled) {
+        int target = LumiaNrHighlight.target(enabled, histogram, iso, exposureTime,
+                brightness, maxBrightness, stock.gain);
+        if (target < 0)
+            return stock;
+        BrightenFactors capped = computeBrightenFactors(true, iso, exposureTime,
+                brightness, maxBrightness, target, true);
+        return capped.gain >= 1.0f && capped.gain < stock.gain &&
+                capped.gain <= LumiaNrHighlight.MAX_GAIN && capped.gamma > 0.0f &&
+                !Float.isInfinite(capped.gamma) && !Float.isNaN(capped.gamma) ? capped : stock;
+    }
+
     private float computeBlackLevel(HistogramInfo histogramInfo, int [] histo, int iso) {
         float black_level = 0.0f;
         {
@@ -2255,7 +2271,8 @@ public class HDRProcessor {
      * @param exposure_time  Exposure time used for the original images.
      * @return               Resultant bitmap.
      */
-    private Bitmap avgBrightenRGBf(float [] pixels_in_rgbf, int width, int height, int iso, long exposure_time) {
+    private Bitmap avgBrightenRGBf(float [] pixels_in_rgbf, int width, int height, int iso, long exposure_time,
+                                  boolean highlightCap) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "avgBrightenRGBf");
             Log.d(TAG, "iso: " + iso);
@@ -2282,6 +2299,10 @@ public class HDRProcessor {
         }
 
         BrightenFactors brighten_factors = computeBrightenFactors(true, iso, exposure_time, brightness, max_brightness);
+        if (highlightCap) {
+            brighten_factors = qualifyNrHighlights(brighten_factors, histo, iso, exposure_time,
+                    brightness, max_brightness, true);
+        }
         float gain = brighten_factors.gain;
         float low_x = brighten_factors.low_x;
         float mid_x = brighten_factors.mid_x;
@@ -2357,6 +2378,12 @@ public class HDRProcessor {
      * @return               Resultant bitmap.
      */
     public Bitmap avgBrighten(AvgData avg_data, int width, int height, int iso, long exposure_time) {
-        return avgBrightenRGBf(avg_data.pixels_rgbf_out, width, height, iso, exposure_time);
+        return avgBrighten(avg_data, width, height, iso, exposure_time, false);
+    }
+
+    /** Explicit stock NR opt-in; callers of the original method retain stock behaviour. */
+    Bitmap avgBrighten(AvgData avg_data, int width, int height, int iso, long exposure_time,
+                     boolean highlightCap) {
+        return avgBrightenRGBf(avg_data.pixels_rgbf_out, width, height, iso, exposure_time, highlightCap);
     }
 }
