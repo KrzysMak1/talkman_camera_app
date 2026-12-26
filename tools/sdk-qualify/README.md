@@ -1,6 +1,6 @@
 # Owner-local exact camera app build and source-level SDK verification
 
-This helper qualifies seven exact reviewed application source pins.
+This helper qualifies eight exact reviewed application source pins.
 The default remains **App #29**; select App #31 explicitly to include its
 optional coherent preview ISO/exposure overlay, or App #35 for its integrated
 optional manual exposure seed and ordinary FPS menu qualification, or App #40
@@ -8,7 +8,8 @@ for the integrated high-code cue, tap ROI lifecycle and new neutral Android
 histogram instrumentation source, or App #42 for the optional owner-only
 read-only tap AF/AE observation test source, or App #45 for its integrated
 normal JPEG provider-return timing diagnostic and stock NR row-cache optimization,
-or App #47 for its additional identity-gated stock NR first-pair input cache sharing.
+or App #47 for its additional identity-gated stock NR first-pair input cache sharing,
+or App #49 for its final stock NR median horizontal sample reuse.
 The labels are fixed choices,
 not arbitrary branches or Git refs.
 
@@ -21,8 +22,9 @@ not arbitrary branches or Git refs.
 | `42` | `67fc26d5bd71bef60f54887a1d4a32c07722bb8d` | `f672b76bb277a695079942090822c427bbea6eb3` |
 | `45` | `0050be77a6c1f99fc7cdd04d0e1561687d011438` | `063c34dd287495b06de610e8a2111946acbf6f79` |
 | `47` | `f4359e10572236d95fd41d7c999d458d402641a3` | `0bb6e1626b9dd0687af23a12f202512d62cada42` |
+| `49` | `32d54aed240965ede4e2bb101608b0ee0257d967` | `89f625186523eb747d53d1427cc3a2fd1b8fbc40` |
 
-All seven reviewed pins have identical manifest, SDK/Gradle configuration and
+All eight reviewed pins have identical manifest, SDK/Gradle configuration and
 wrapper bytes:
 - Application ID `org.lineageos.lumiacamera`, manifest versionCode 9674,
   minSdk 24, compileSdk/targetSdk 36.
@@ -117,6 +119,19 @@ As with other pins, use this separate newer helper; the exact #47 source
 checkout retains its previous helper. Do not edit that checkout or bypass
 any source/SDK/task-plan check.
 
+For App #49, integrating the three reviewed stock NR changes (#45, #47,
+#49), the #44 timing diagnostic and prior optional owner test source,
+explicitly select the exact immutable pin with this newer helper:
+
+```sh
+git worktree add --detach /your/path/talkman-camera-app49 32d54aed240965ede4e2bb101608b0ee0257d967
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app49 --source 49
+```
+
+As with other pins, use this separate newer helper; the exact #49 source
+checkout retains its previous helper. Do not edit that checkout or bypass
+any source/SDK/task-plan check.
+
 The default is **check-only**: exact HEAD/tree, clean worktree, tracked
 build config/wrapper bytes, no skip-worktree/assume-unchanged entries,
 SDK package presence/version, JDK17. It never invokes Gradle, signs or
@@ -203,6 +218,24 @@ durable-file completion. A successful owner-requested production compile
 qualifies only the unsigned artifact and existing compile-only test sources;
 any separately qualified instrumentation/manual owner session remains
 outside this helper.
+
+For App #49, keep its explicit selection as well:
+
+```sh
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app49 --source 49 --build
+```
+
+All three stock NR changes now have neutral in-memory host computation
+evidence ([row-cache, seed and median test notes](../nr-rowcache/README.md)):
+identical tested float/ARGB outputs, modeled redundant copy counts, a
+separate modeled dedicated first-pair input cache estimate, and modeled
+median sample initializations. These are not measured Android heap/latency,
+JPEG codec equality or optical results. The #44 diagnostic remains provider
+row-update return, not physical preview or durable-file completion. The
+owner-requested production compile still qualifies only the unsigned
+artifact and compile-only test sources; deliberate instrumentation/manual
+owner observation requires a separately qualified workflow. This helper
+does not extend any runtime or signing permissions.
 
 The existing compile-only Android test task includes
 `LumiaHistogramHighCodeInstrumentedTest` on #40; instrumentation execution

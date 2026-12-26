@@ -27,6 +27,8 @@ SOURCE_PINS={
           "063c34dd287495b06de610e8a2111946acbf6f79"),
     "47":("f4359e10572236d95fd41d7c999d458d402641a3",
           "0bb6e1626b9dd0687af23a12f202512d62cada42"),
+    "49":("32d54aed240965ede4e2bb101608b0ee0257d967",
+          "89f625186523eb747d53d1427cc3a2fd1b8fbc40"),
 }
 PIN_CONFIG={
     "app/build.gradle":"e88ead2dc9eac3cc32fef5123bcaec03343d0234",
