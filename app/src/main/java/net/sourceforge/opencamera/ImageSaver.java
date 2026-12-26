@@ -1933,6 +1933,114 @@ public class ImageSaver extends Thread {
         }
     }
 
+    private static final class ArcSourceCopy {
+        final byte[] bytes;
+        final String name, relativePath;
+        ArcSourceCopy(byte[] bytes, String name, String relativePath) {
+            this.bytes=bytes; this.name=name; this.relativePath=relativePath;
+        }
+    }
+
+    /** Exact source bytes only, no added EXIF. For the initial experiment skip
+     * captures with geography/direction settings or opaque metadata. */
+    private static boolean sourceCompanionNoLocation(byte[] bytes) throws IOException {
+        androidx.exifinterface.media.ExifInterface exif = new androidx.exifinterface.media.ExifInterface(
+                new java.io.ByteArrayInputStream(bytes));
+        String[] uncertain = {
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_VERSION_ID,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_ALTITUDE,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_ALTITUDE_REF,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_AREA_INFORMATION,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DATESTAMP,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DEST_BEARING,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DEST_BEARING_REF,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DEST_DISTANCE,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DEST_DISTANCE_REF,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DEST_LATITUDE,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DEST_LATITUDE_REF,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DEST_LONGITUDE,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DEST_LONGITUDE_REF,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DIFFERENTIAL,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_DOP,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_H_POSITIONING_ERROR,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_IMG_DIRECTION,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_IMG_DIRECTION_REF,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE_REF,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_LONGITUDE,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_LONGITUDE_REF,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_MAP_DATUM,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_MEASURE_MODE,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_PROCESSING_METHOD,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_SATELLITES,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_SPEED,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_SPEED_REF,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_STATUS,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_TIMESTAMP,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_TRACK,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_TRACK_REF,
+            androidx.exifinterface.media.ExifInterface.TAG_MAKER_NOTE,
+            androidx.exifinterface.media.ExifInterface.TAG_USER_COMMENT,
+            androidx.exifinterface.media.ExifInterface.TAG_IMAGE_DESCRIPTION,
+            androidx.exifinterface.media.ExifInterface.TAG_XMP
+        };
+        if (exif.getLatLong()!=null) return false;
+        for (String tag : uncertain) if (exif.getAttribute(tag)!=null) return false;
+        return true;
+    }
+
+    private static ArcSourceCopy prepareArcSourceCopy(android.content.Context ctx, Uri uri,
+                                                      Request request, File file, byte[] snapshot) throws IOException {
+        // Scoped-storage background ARC only; never extra data by default or for
+        // location/direction-enabled captures, even when the owner opts in.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                !LumiaWindowsArc.flag("persist.debug.lumia.arc_keep_source") ||
+                request.store_location || request.store_geo_direction || request.store_ypr ||
+                file.length() > LumiaArcSourceCompanion.MAX_BYTES)
+            return null;
+        String[] columns = {MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH,
+                MediaStore.Images.Media.MIME_TYPE, MediaStore.Images.Media.IS_PENDING,
+                MediaStore.Images.Media.OWNER_PACKAGE_NAME};
+        String name, relativePath;
+        try (android.database.Cursor c=ctx.getContentResolver().query(uri,columns,null,null,null)) {
+            if (c==null || !c.moveToFirst() || c.isNull(0) || c.isNull(1) ||
+                    !"image/jpeg".equalsIgnoreCase(c.getString(2)) || c.getInt(3)!=0 ||
+                    !ctx.getPackageName().equals(c.getString(4)) || !file.getName().equals(c.getString(0)))
+                return null;
+            name=LumiaArcSourceCompanion.companionName(c.getString(0));
+            relativePath=c.getString(1);
+        }
+        if (name==null || relativePath.isEmpty()) return null;
+        byte[] source=LumiaArcSourceCompanion.readVerified(new java.io.FileInputStream(file),snapshot);
+        if (source==null || !sourceCompanionNoLocation(source)) return null;
+        return new ArcSourceCopy(source,name,relativePath);
+    }
+
+    private static void saveArcSourceCopy(android.content.Context ctx, Uri original, ArcSourceCopy source) throws IOException {
+        final android.content.ContentResolver resolver=ctx.getContentResolver();
+        LumiaArcSourceCompanion.save(new LumiaArcSourceCompanion.Store<Uri>() {
+            @Override public Uri createPending(String name, String relativePath) {
+                ContentValues values=new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME,name);
+                values.put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH,relativePath);
+                values.put(MediaStore.Images.Media.IS_PENDING,1);
+                return resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),values);
+            }
+            @Override public OutputStream open(Uri row) throws IOException {
+                return resolver.openOutputStream(row);
+            }
+            @Override public boolean publish(Uri row) {
+                ContentValues values=new ContentValues();
+                values.put(MediaStore.Images.Media.IS_PENDING,0);
+                return resolver.update(row,values,null,null)==1;
+            }
+            @Override public void delete(Uri row) throws IOException {
+                if (resolver.delete(row,null,null)!=1) throw new IOException("companion pending cleanup");
+            }
+        },original,source.name,source.relativePath,source.bytes);
+    }
+
     private static void replacePhoto(android.content.Context ctx, Uri uri, Request request,
                                      byte[] original, File file, byte[] snapshot) throws Exception {
         if (LumiaWindowsArc.backgroundLimit()==0) return;
@@ -1947,6 +2055,14 @@ public class ImageSaver extends Thread {
             try (java.io.RandomAccessFile f=new java.io.RandomAccessFile(tmp,"rw")) {
                 f.getFD().sync();
             }
+            ArcSourceCopy source=null;
+            try {
+                source=prepareArcSourceCopy(ctx,uri,request,file,snapshot);
+                if (source!=null && java.util.Arrays.equals(snapshot,digest(tmp))) source=null;
+            } catch (Exception | OutOfMemoryError e) {
+                source=null;
+                Log.w(TAG,"ARC source companion unavailable",e);
+            }
             if (!file.equals(publishedFile(ctx,uri)) || !java.util.Arrays.equals(snapshot,digest(file)))
                 throw new IOException("photo moved or edited");
             android.system.Os.rename(tmp.getPath(),file.getPath());
@@ -1954,6 +2070,14 @@ public class ImageSaver extends Thread {
             android.media.MediaScannerConnection.scanFile(ctx,new String[]{file.getPath()},
                     new String[]{"image/jpeg"},null);
             ctx.getContentResolver().notifyChange(uri,null);
+            // No second media item until the main processed JPEG is replaced.
+            if (source!=null && LumiaWindowsArc.flag("persist.debug.lumia.arc_keep_source")) {
+                try {
+                    saveArcSourceCopy(ctx,uri,source);
+                } catch (Exception | OutOfMemoryError e) {
+                    Log.w(TAG,"ARC source companion could not be saved",e);
+                }
+            }
         } finally {
             if (tmp.exists() && !tmp.delete()) Log.w(TAG,"ARC temporary file left");
         }
