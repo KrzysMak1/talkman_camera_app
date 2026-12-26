@@ -608,6 +608,7 @@ public class JavaImageFunctionsHDR {
         private final float avg_factor;
         private final float wiener_C;
         private final float wiener_C_cutoff;
+        private final boolean temporalTaper;
 
         final int radius = 2; // must be less than the radius we actually read from below
         //final int n_pixels_c = 5; // number of pixels we read from
@@ -619,6 +620,14 @@ public class JavaImageFunctionsHDR {
         final float [] pixels_avg_fb;*/
 
         AvgApplyFunction(float [] pixels_rgbf, Bitmap bitmap_new, Bitmap bitmap_orig, int width, int height, int offset_x_new, int offset_y_new, float avg_factor, float wiener_C, float wiener_C_cutoff) {
+            this(pixels_rgbf, bitmap_new, bitmap_orig, width, height, offset_x_new, offset_y_new,
+                    avg_factor, wiener_C, wiener_C_cutoff, false);
+        }
+
+        AvgApplyFunction(float [] pixels_rgbf, Bitmap bitmap_new, Bitmap bitmap_orig, int width,
+                         int height, int offset_x_new, int offset_y_new, float avg_factor,
+                         float wiener_C, float wiener_C_cutoff, boolean temporalTaper) {
+            this.temporalTaper = temporalTaper;
             this.pixels_rgbf = pixels_rgbf;
             this.bitmap_new = bitmap_new;
             this.bitmap_orig = bitmap_orig;
@@ -934,7 +943,7 @@ public class JavaImageFunctionsHDR {
                         */
 
                         //L = 0.0f; // test no deghosting
-                        if( L > wiener_C_cutoff ) {
+                        if( L > wiener_C_cutoff || (temporalTaper && L == wiener_C_cutoff && wiener_C_cutoff > 0.0f) ) {
                             // error too large, so no contribution for new image pixel
                             // stick with pixel_avg
                             // reduces ghosting in: testAvg13, testAvg25, testAvg26, testAvg29, testAvg31
@@ -942,6 +951,10 @@ public class JavaImageFunctionsHDR {
                         else {
                             float weight = L/(L+wiener_C); // lower weight means more averaging
                             float weight1 = 1.0f-weight;
+                            if (temporalTaper && L > 0.5f*wiener_C_cutoff) {
+                                weight1 *= LumiaNrTemporal.scale(L, wiener_C_cutoff);
+                                weight = 1.0f-weight1;
+                            }
                             pixel_new_fr = weight * pixel_avg_fr + weight1 * pixel_new_fr;
                             pixel_new_fg = weight * pixel_avg_fg + weight1 * pixel_new_fg;
                             pixel_new_fb = weight * pixel_avg_fb + weight1 * pixel_new_fb;

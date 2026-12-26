@@ -1394,7 +1394,12 @@ public class ImageSaver extends Thread {
                     int height = bitmap0.getHeight();
                     float avg_factor = 1.0f;
                     this_time_s = System.currentTimeMillis();
-                    HDRProcessor.AvgData avg_data = hdrProcessor.processAvg(bitmap0, bitmap1, avg_factor, request.iso, request.exposure_time, request.zoom_factor);
+                    final boolean nrTemporalTaper = "talkman".equals(Build.DEVICE) && request.using_camera2 &&
+                            !request.using_camera_extensions && !request.is_front_facing &&
+                            !request.image_capture_intent && request.image_format == Request.ImageFormat.STD &&
+                            LumiaWindowsArc.flag("persist.debug.lumia.nr_temporal_taper");
+                    HDRProcessor.AvgData avg_data = hdrProcessor.processAvg(bitmap0, bitmap1, avg_factor,
+                            request.iso, request.exposure_time, request.zoom_factor, nrTemporalTaper);
                     if( bitmaps != null ) {
                         bitmaps.set(0, null);
                         bitmaps.set(1, null);
