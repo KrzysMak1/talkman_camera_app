@@ -884,8 +884,14 @@ public class HDRProcessor {
         float [] pixels_rgbf_out;
         Bitmap bitmap_avg_align;
         Bitmap bitmap_orig; // first bitmap, need to keep until all images are processed
+        final boolean temporalTaper;
 
         AvgData(float [] pixels_rgbf_out, Bitmap bitmap_avg_align, Bitmap bitmap_orig) {
+            this(pixels_rgbf_out, bitmap_avg_align, bitmap_orig, false);
+        }
+
+        AvgData(float [] pixels_rgbf_out, Bitmap bitmap_avg_align, Bitmap bitmap_orig, boolean temporalTaper) {
+            this.temporalTaper = temporalTaper;
             this.pixels_rgbf_out = pixels_rgbf_out;
             this.bitmap_avg_align = bitmap_avg_align;
             this.bitmap_orig = bitmap_orig;
@@ -922,6 +928,12 @@ public class HDRProcessor {
      * @param zoom_factor    The digital zoom factor used to take the photos.
      */
     public AvgData processAvg(Bitmap bitmap_avg, Bitmap bitmap_new, float avg_factor, int iso, long exposure_time, float zoom_factor) throws HDRProcessorException {
+        return processAvg(bitmap_avg, bitmap_new, avg_factor, iso, exposure_time, zoom_factor, false);
+    }
+
+    /** Snapshot the optional temporal policy once for the complete stock NR merge. */
+    AvgData processAvg(Bitmap bitmap_avg, Bitmap bitmap_new, float avg_factor, int iso,
+                       long exposure_time, float zoom_factor, boolean temporalTaper) throws HDRProcessorException {
         if( MyDebug.LOG ) {
             Log.d(TAG, "processAvg");
             Log.d(TAG, "avg_factor: " + avg_factor);
@@ -965,7 +977,7 @@ public class HDRProcessor {
         if( MyDebug.LOG )
             Log.d(TAG, "median: " + luminanceInfo.median_value);*/
 
-        AvgData avg_data = processAvgCore(null, bitmap_avg, bitmap_new, width, height, avg_factor, iso, exposure_time, zoom_factor, time_s);
+        AvgData avg_data = processAvgCore(null, bitmap_avg, bitmap_new, width, height, avg_factor, iso, exposure_time, zoom_factor, time_s, temporalTaper);
 
         if( MyDebug.LOG )
             Log.d(TAG, "### time for processAvg: " + (System.currentTimeMillis() - time_s));
@@ -998,7 +1010,7 @@ public class HDRProcessor {
 
         long time_s = System.currentTimeMillis();
 
-        processAvgCore(avg_data, null, bitmap_new, width, height, avg_factor, iso, exposure_time, zoom_factor, time_s);
+        processAvgCore(avg_data, null, bitmap_new, width, height, avg_factor, iso, exposure_time, zoom_factor, time_s, avg_data.temporalTaper);
 
         if( MyDebug.LOG )
             Log.d(TAG, "### time for updateAvg: " + (System.currentTimeMillis() - time_s));
@@ -1017,7 +1029,7 @@ public class HDRProcessor {
      * @param zoom_factor    The digital zoom factor used to take the photos.
      * @param time_s         Time, for debugging.
      */
-    private AvgData processAvgCore(AvgData avg_data, Bitmap bitmap_avg, Bitmap bitmap_new, int width, int height, float avg_factor, int iso, long exposure_time, float zoom_factor, long time_s) {
+    private AvgData processAvgCore(AvgData avg_data, Bitmap bitmap_avg, Bitmap bitmap_new, int width, int height, float avg_factor, int iso, long exposure_time, float zoom_factor, long time_s, boolean temporalTaper) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "processAvgCore");
             Log.d(TAG, "iso: " + iso);
@@ -1195,7 +1207,7 @@ public class HDRProcessor {
                 if( MyDebug.LOG )
                     Log.d(TAG, "### time after create pixels_rgbf_out: " + (System.currentTimeMillis() - time_s));
             }
-            JavaImageFunctionsHDR.AvgApplyFunction function = new JavaImageFunctionsHDR.AvgApplyFunction(pixels_rgbf_out, bitmap_new, bitmap_orig, width, height, offsets_x[1], offsets_y[1], avg_factor, wiener_C, wiener_C_cutoff);
+            JavaImageFunctionsHDR.AvgApplyFunction function = new JavaImageFunctionsHDR.AvgApplyFunction(pixels_rgbf_out, bitmap_new, bitmap_orig, width, height, offsets_x[1], offsets_y[1], avg_factor, wiener_C, wiener_C_cutoff, temporalTaper);
             JavaImageProcessing.applyFunction(function, bitmap_avg, null, 0, 0, width, height);
             if( MyDebug.LOG )
                 Log.d(TAG, "### time after AvgApplyFunction: " + (System.currentTimeMillis() - time_s));
@@ -1222,7 +1234,7 @@ public class HDRProcessor {
 
         if( MyDebug.LOG )
             Log.d(TAG, "### time for processAvgCore: " + (System.currentTimeMillis() - time_s));
-        return new AvgData(pixels_rgbf_out, bitmap_avg_align, bitmap_avg);
+        return new AvgData(pixels_rgbf_out, bitmap_avg_align, bitmap_avg, temporalTaper);
     }
 
     void autoAlignment(int[] offsets_x, int[] offsets_y, int width, int height, List<Bitmap> bitmaps, int base_bitmap, boolean use_mtb, int max_align_scale) {
@@ -2219,6 +2231,22 @@ public class HDRProcessor {
         return new BrightenFactors(gain, low_x, mid_x, gamma);
     }
 
+    /** Reuse the stock continuous piecewise gain/gamma curve with a lower target.
+     * This is a JPEG-derived histogram experiment, not RAW highlight recovery. */
+    static BrightenFactors qualifyNrHighlights(BrightenFactors stock, int[] histogram,
+                                              int iso, long exposureTime, int brightness,
+                                              int maxBrightness, boolean enabled) {
+        int target = LumiaNrHighlight.target(enabled, histogram, iso, exposureTime,
+                brightness, maxBrightness, stock.gain);
+        if (target < 0)
+            return stock;
+        BrightenFactors capped = computeBrightenFactors(true, iso, exposureTime,
+                brightness, maxBrightness, target, true);
+        return capped.gain >= 1.0f && capped.gain < stock.gain &&
+                capped.gain <= LumiaNrHighlight.MAX_GAIN && capped.gamma > 0.0f &&
+                !Float.isInfinite(capped.gamma) && !Float.isNaN(capped.gamma) ? capped : stock;
+    }
+
     private float computeBlackLevel(HistogramInfo histogramInfo, int [] histo, int iso) {
         float black_level = 0.0f;
         {
@@ -2255,7 +2283,8 @@ public class HDRProcessor {
      * @param exposure_time  Exposure time used for the original images.
      * @return               Resultant bitmap.
      */
-    private Bitmap avgBrightenRGBf(float [] pixels_in_rgbf, int width, int height, int iso, long exposure_time) {
+    private Bitmap avgBrightenRGBf(float [] pixels_in_rgbf, int width, int height, int iso, long exposure_time,
+                                  boolean highlightCap, boolean lumaSharpen, boolean additiveChroma) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "avgBrightenRGBf");
             Log.d(TAG, "iso: " + iso);
@@ -2282,6 +2311,10 @@ public class HDRProcessor {
         }
 
         BrightenFactors brighten_factors = computeBrightenFactors(true, iso, exposure_time, brightness, max_brightness);
+        if (highlightCap) {
+            brighten_factors = qualifyNrHighlights(brighten_factors, histo, iso, exposure_time,
+                    brightness, max_brightness, true);
+        }
         float gain = brighten_factors.gain;
         float low_x = brighten_factors.low_x;
         float mid_x = brighten_factors.mid_x;
@@ -2314,7 +2347,11 @@ public class HDRProcessor {
             Log.d(TAG, "median_filter_strength: " + median_filter_strength);
 
         Bitmap output_bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        JavaImageFunctionsHDR.AvgBrightenApplyFunction function = new JavaImageFunctionsHDR.AvgBrightenApplyFunction(pixels_in_rgbf, width, height, gain, gamma, low_x, mid_x, max_brightness, median_filter_strength, black_level);
+        JavaImageFunctionsHDR.AvgBrightenApplyFunction function = additiveChroma
+                ? new JavaImageFunctionsHDR.AvgBrightenApplyFunction(pixels_in_rgbf, width, height,
+                        gain, gamma, low_x, mid_x, max_brightness, median_filter_strength, black_level, lumaSharpen, additiveChroma)
+                : new JavaImageFunctionsHDR.AvgBrightenApplyFunction(pixels_in_rgbf, width, height,
+                        gain, gamma, low_x, mid_x, max_brightness, median_filter_strength, black_level, lumaSharpen);
         //JavaImageProcessing.applyFunction(function, input_bitmap, output_bitmap, 0, 0, width, height);
         JavaImageProcessing.applyFunction(function, null, output_bitmap, 0, 0, width, height);
         if( MyDebug.LOG )
@@ -2357,6 +2394,25 @@ public class HDRProcessor {
      * @return               Resultant bitmap.
      */
     public Bitmap avgBrighten(AvgData avg_data, int width, int height, int iso, long exposure_time) {
-        return avgBrightenRGBf(avg_data.pixels_rgbf_out, width, height, iso, exposure_time);
+        return avgBrighten(avg_data, width, height, iso, exposure_time, false);
+    }
+
+    /** Explicit stock NR opt-in; callers of the original method retain stock behaviour. */
+    Bitmap avgBrighten(AvgData avg_data, int width, int height, int iso, long exposure_time,
+                     boolean highlightCap) {
+        return avgBrighten(avg_data, width, height, iso, exposure_time, highlightCap, false);
+    }
+
+    /** Independent optional scalar sharpening in the existing stock NR finish. */
+    Bitmap avgBrighten(AvgData avg_data, int width, int height, int iso, long exposure_time,
+                       boolean highlightCap, boolean lumaSharpen) {
+        return avgBrighten(avg_data, width, height, iso, exposure_time, highlightCap, lumaSharpen, false);
+    }
+
+    /** Independent optional additive chroma alignment in the existing stock NR finish. */
+    Bitmap avgBrighten(AvgData avg_data, int width, int height, int iso, long exposure_time,
+                       boolean highlightCap, boolean lumaSharpen, boolean additiveChroma) {
+        return avgBrightenRGBf(avg_data.pixels_rgbf_out, width, height, iso, exposure_time,
+                highlightCap, lumaSharpen, additiveChroma);
     }
 }

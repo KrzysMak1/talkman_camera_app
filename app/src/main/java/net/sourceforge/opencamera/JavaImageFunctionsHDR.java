@@ -608,6 +608,7 @@ public class JavaImageFunctionsHDR {
         private final float avg_factor;
         private final float wiener_C;
         private final float wiener_C_cutoff;
+        private final boolean temporalTaper;
 
         final int radius = 2; // must be less than the radius we actually read from below
         //final int n_pixels_c = 5; // number of pixels we read from
@@ -619,6 +620,14 @@ public class JavaImageFunctionsHDR {
         final float [] pixels_avg_fb;*/
 
         AvgApplyFunction(float [] pixels_rgbf, Bitmap bitmap_new, Bitmap bitmap_orig, int width, int height, int offset_x_new, int offset_y_new, float avg_factor, float wiener_C, float wiener_C_cutoff) {
+            this(pixels_rgbf, bitmap_new, bitmap_orig, width, height, offset_x_new, offset_y_new,
+                    avg_factor, wiener_C, wiener_C_cutoff, false);
+        }
+
+        AvgApplyFunction(float [] pixels_rgbf, Bitmap bitmap_new, Bitmap bitmap_orig, int width,
+                         int height, int offset_x_new, int offset_y_new, float avg_factor,
+                         float wiener_C, float wiener_C_cutoff, boolean temporalTaper) {
+            this.temporalTaper = temporalTaper;
             this.pixels_rgbf = pixels_rgbf;
             this.bitmap_new = bitmap_new;
             this.bitmap_orig = bitmap_orig;
@@ -934,7 +943,7 @@ public class JavaImageFunctionsHDR {
                         */
 
                         //L = 0.0f; // test no deghosting
-                        if( L > wiener_C_cutoff ) {
+                        if( L > wiener_C_cutoff || (temporalTaper && L == wiener_C_cutoff && wiener_C_cutoff > 0.0f) ) {
                             // error too large, so no contribution for new image pixel
                             // stick with pixel_avg
                             // reduces ghosting in: testAvg13, testAvg25, testAvg26, testAvg29, testAvg31
@@ -942,6 +951,10 @@ public class JavaImageFunctionsHDR {
                         else {
                             float weight = L/(L+wiener_C); // lower weight means more averaging
                             float weight1 = 1.0f-weight;
+                            if (temporalTaper && L > 0.5f*wiener_C_cutoff) {
+                                weight1 *= LumiaNrTemporal.scale(L, wiener_C_cutoff);
+                                weight = 1.0f-weight1;
+                            }
                             pixel_new_fr = weight * pixel_avg_fr + weight1 * pixel_new_fr;
                             pixel_new_fg = weight * pixel_avg_fg + weight1 * pixel_new_fg;
                             pixel_new_fb = weight * pixel_avg_fb + weight1 * pixel_new_fb;
@@ -984,9 +997,28 @@ public class JavaImageFunctionsHDR {
         private final int width, height;
         private final DROBrightenApplyFunction brighten;
         private final float median_filter_strength, black_level, white_level;
+        private final boolean lumaSharpen;
+        private final boolean additiveChroma;
         private final float [] value_to_gamma_scale_lut = new float[256]; // look up table for performance
 
         AvgBrightenApplyFunction(/*int [] pixels_in,*/ float [] pixels_in_rgbf, int width, int height, float gain, float gamma, float low_x, float mid_x, float max_x, float median_filter_strength, float black_level) {
+            this(pixels_in_rgbf, width, height, gain, gamma, low_x, mid_x, max_x,
+                    median_filter_strength, black_level, false);
+        }
+
+        AvgBrightenApplyFunction(float [] pixels_in_rgbf, int width, int height,
+                                float gain, float gamma, float low_x, float mid_x, float max_x,
+                                float median_filter_strength, float black_level, boolean lumaSharpen) {
+            this(pixels_in_rgbf, width, height, gain, gamma, low_x, mid_x, max_x,
+                    median_filter_strength, black_level, lumaSharpen, false);
+        }
+
+        AvgBrightenApplyFunction(float [] pixels_in_rgbf, int width, int height,
+                                float gain, float gamma, float low_x, float mid_x, float max_x,
+                                float median_filter_strength, float black_level, boolean lumaSharpen,
+                                boolean additiveChroma) {
+            this.additiveChroma = additiveChroma;
+            this.lumaSharpen = lumaSharpen;
             //this.pixels_in = pixels_in;
             this.pixels_in_rgbf = pixels_in_rgbf;
             this.width = width;
@@ -1196,6 +1228,9 @@ public class JavaImageFunctionsHDR {
                         //float old_value = Math.max(fr, fg);
                         //old_value = Math.max(old_value, fb);
                         float old_value = fg; // use only green component for performance
+                        // Compute once per centre only for the explicit experiment.
+                        float targetLuma = additiveChroma ? LumiaNrChroma.luminance(fr, fg, fb) : 0.0f;
+                        boolean qualifyAdditive = additiveChroma && LumiaNrChroma.valid(fr, fg, fb);
                         float sum_fr = 0.0f;
                         float sum_fg = 0.0f;
                         float sum_fb = 0.0f;
@@ -1222,7 +1257,21 @@ public class JavaImageFunctionsHDR {
                                         //float this_value = Math.max(this_fr, this_fg);
                                         //this_value = Math.max(this_value, this_fb);
                                         float this_value = this_fg; // use only green component for performance
-                                        if( this_value > 0.5f ) {
+                                        if (qualifyAdditive) {
+                                            if (LumiaNrChroma.valid(this_fr, this_fg, this_fb)) {
+                                                float neighborLuma = LumiaNrChroma.luminance(this_fr, this_fg, this_fb);
+                                                float factor = LumiaNrChroma.gamutFactor(targetLuma, neighborLuma,
+                                                        this_fr, this_fg, this_fb);
+                                                this_fr = targetLuma + factor * (this_fr - neighborLuma);
+                                                this_fg = targetLuma + factor * (this_fg - neighborLuma);
+                                                this_fb = targetLuma + factor * (this_fb - neighborLuma);
+                                            } else {
+                                                // Unqualified neighbor contributes the centre only.
+                                                this_fr = fr;
+                                                this_fg = fg;
+                                                this_fb = fb;
+                                            }
+                                        } else if( this_value > 0.5f ) {
                                             float scale = old_value/this_value;
                                             this_fr *= scale;
                                             this_fg *= scale;
@@ -1359,12 +1408,20 @@ public class JavaImageFunctionsHDR {
                             float shift_fr = 1.5f * (fr-blurred_fr);
                             float shift_fg = 1.5f * (fg-blurred_fg);
                             float shift_fb = 1.5f * (fb-blurred_fb);
-                            final float threshold2 = 8*8;
-                            if( shift_fr*shift_fr + shift_fg*shift_fg + shift_fb*shift_fb > threshold2 )
-                            {
-                                fr += shift_fr;
-                                fg += shift_fg;
-                                fb += shift_fb;
+                            if (lumaSharpen) {
+                                float shift = LumiaNrSharpen.equalShift(fr, fg, fb,
+                                        shift_fr, shift_fg, shift_fb);
+                                fr += shift;
+                                fg += shift;
+                                fb += shift;
+                            } else {
+                                final float threshold2 = 8*8;
+                                if( shift_fr*shift_fr + shift_fg*shift_fg + shift_fb*shift_fb > threshold2 )
+                                {
+                                    fr += shift_fr;
+                                    fg += shift_fg;
+                                    fb += shift_fb;
+                                }
                             }
 
                             fr = Math.max(0.0f, Math.min(255.0f, fr));
