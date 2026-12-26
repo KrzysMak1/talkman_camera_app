@@ -1350,8 +1350,13 @@ public class ImageSaver extends Thread {
                 try {
                     long time_s = System.currentTimeMillis();
                     int inSampleSize = hdrProcessor.getAvgSampleSize(request.iso, request.exposure_time);
-                    //final boolean use_smp = false;
-                    final boolean use_smp = true;
+                    // Optional rolling sequential decode; the stock four-image
+                    // prefetch remains the default. No change to sampling/order.
+                    final boolean use_smp = !("talkman".equals(Build.DEVICE) && request.using_camera2 &&
+                            !request.using_camera_extensions && !request.is_front_facing &&
+                            !request.image_capture_intent && request.image_format == Request.ImageFormat.STD &&
+                            request.jpeg_images.size() >= 2 &&
+                            LumiaWindowsArc.flag("persist.debug.lumia.nr_sequential_decode"));
                     // n_smp_images is how many bitmaps to decompress at once if use_smp==true. Beware of setting too high -
                     // e.g., storing 4 16MP bitmaps takes 256MB of heap (NR requires at least 512MB large heap); also need to make
                     // sure there isn't a knock on effect on performance
@@ -1385,7 +1390,16 @@ public class ImageSaver extends Thread {
                     }
                     else {
                         bitmap0 = ImageUtils.loadBitmap(request.jpeg_images.get(0), false, inSampleSize);
+                        if (bitmap0 == null) {
+                            main_activity.savingImage(false);
+                            return false;
+                        }
                         bitmap1 = ImageUtils.loadBitmap(request.jpeg_images.get(1), false, inSampleSize);
+                        if (bitmap1 == null) {
+                            bitmap0.recycle();
+                            main_activity.savingImage(false);
+                            return false;
+                        }
                     }
                     if( MyDebug.LOG ) {
                         Log.d(TAG, "*** time for loading first bitmaps: " + (System.currentTimeMillis() - this_time_s));
@@ -1444,6 +1458,11 @@ public class ImageSaver extends Thread {
                         }
                         else {
                             new_bitmap = ImageUtils.loadBitmap(request.jpeg_images.get(i), false, inSampleSize);
+                            if (new_bitmap == null) {
+                                avg_data.destroy();
+                                main_activity.savingImage(false);
+                                return false;
+                            }
                         }
                         if( MyDebug.LOG ) {
                             Log.d(TAG, "*** time for loading extra bitmap: " + (System.currentTimeMillis() - this_time_s));
