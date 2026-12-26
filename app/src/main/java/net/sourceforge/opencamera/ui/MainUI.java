@@ -2,6 +2,8 @@ package net.sourceforge.opencamera.ui;
 
 import net.sourceforge.opencamera.MyApplicationInterface;
 import net.sourceforge.opencamera.cameracontroller.CameraController;
+import net.sourceforge.opencamera.cameracontroller.CameraController2;
+import net.sourceforge.opencamera.cameracontroller.LumiaPreviewExposure;
 import net.sourceforge.opencamera.MainActivity;
 import net.sourceforge.opencamera.MyDebug;
 import net.sourceforge.opencamera.PreferenceKeys;
@@ -19,6 +21,7 @@ import android.graphics.Rect;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.util.Log;
 import android.view.HapticFeedbackConstants;
@@ -1849,6 +1852,31 @@ public class MainUI {
                 String old_iso = sharedPreferences.getString(PreferenceKeys.ISOPreferenceKey, CameraController.ISO_DEFAULT);
                 if( MyDebug.LOG )
                     Log.d(TAG, "old_iso: " + old_iso);
+                // Independent explicit stock Auto -> generic Manual action.
+                // Do not write either preference until the exact seed qualifies.
+                CameraController controller = preview.getCameraController();
+                if (!preview.isVideo() && old_iso.equals(CameraController.ISO_DEFAULT) &&
+                        option.equals(manual_iso_value) && preview.supportsISORange() &&
+                        controller instanceof CameraController2 &&
+                        ((CameraController2)controller).isManualExposureSeedEnabled()) {
+                    LumiaPreviewExposure seed = preview.supportsExposureTime()
+                            ? ((CameraController2)controller).getManualExposureSeed(SystemClock.elapsedRealtimeNanos())
+                            : null;
+                    if (seed == null || preview.getCameraController() != controller || preview.isVideo() ||
+                            !((CameraController2)controller).isManualExposureSeedCurrent(seed, SystemClock.elapsedRealtimeNanos())) {
+                        preview.showToast(null, main_activity.getString(R.string.lumia_manual_seed_unavailable),
+                                0, true);
+                        setupExposureUI();
+                        return;
+                    }
+                    editor.putString(PreferenceKeys.ISOPreferenceKey, String.valueOf(seed.iso));
+                    editor.putLong(PreferenceKeys.ExposureTimePreferenceKey, seed.exposureNs);
+                    editor.apply();
+                    preview.showToast(null, "ISO: " + seed.iso, 0, true);
+                    main_activity.updateForSettings(true, "");
+                    setupExposureUI();
+                    return;
+                }
                 editor.putString(PreferenceKeys.ISOPreferenceKey, option);
                 String toast_option = option;
 

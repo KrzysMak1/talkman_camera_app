@@ -82,8 +82,13 @@ public class CameraController2 extends CameraController {
 
     private final Context context;
     private final boolean strict_manual_focus_metadata;
+    // Shared result collector, with independent display and manual-seed opt-ins.
     private final boolean coherentExposureOverlay;
+    private final boolean coherentExposureDisplay;
+    private final boolean manualExposureSeed;
     private volatile LumiaPreviewExposure coherentPreviewExposure;
+    // Separate eligibility for the user-triggered Auto->Manual action.
+    private LumiaPreviewExposure manualSeedPreviewExposure; // background_camera_lock
     private long lastCoherentPreviewFrame = -1; // background_camera_lock
     private long lastCoherentPreviewSensorNs; // background_camera_lock
     private long coherentPreviewGeneration; // background_camera_lock
@@ -91,6 +96,7 @@ public class CameraController2 extends CameraController {
     private void clearCoherentPreviewExposure() {
         if (!coherentExposureOverlay) return;
         coherentPreviewExposure = null;
+        manualSeedPreviewExposure = null;
         lastCoherentPreviewFrame = -1;
         lastCoherentPreviewSensorNs = 0;
         coherentPreviewGeneration++;
@@ -98,7 +104,7 @@ public class CameraController2 extends CameraController {
 
     /** Display-only choice; never feeds existing capture/AE/ARC state. */
     public boolean isCoherentPreviewExposureEnabled() {
-        return coherentExposureOverlay && "0".equals(cameraIdS) &&
+        return coherentExposureDisplay && "0".equals(cameraIdS) &&
                 sessionType == SessionType.SESSIONTYPE_NORMAL && !previewIsVideoMode &&
                 !LumiaWindowsArc.enabled(context);
     }
@@ -107,6 +113,65 @@ public class CameraController2 extends CameraController {
         LumiaPreviewExposure snapshot = coherentPreviewExposure;
         return snapshot != null && snapshot.fresh(nowNs) ? snapshot : null;
     }
+    /** Only the explicit stock Auto -> generic Manual UI action may use this. */
+    public boolean isManualExposureSeedEnabled() {
+        return manualExposureSeed && "0".equals(cameraIdS) &&
+                sessionType == SessionType.SESSIONTYPE_NORMAL && !previewIsVideoMode &&
+                "flash_off".equals(camera_settings.flash_value) &&
+                !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                !LumiaWindowsArc.enabled(context);
+    }
+
+    /** Return the actual fresh pair only if the existing manual request path
+     * is advertised. No preference write, request mutation or clamping here. */
+    public LumiaPreviewExposure getManualExposureSeed(long nowNs) {
+        synchronized (background_camera_lock) {
+            if (!isManualExposureSeedEnabled() || camera_settings.has_iso ||
+                    captureSession == null || characteristics == null)
+                return null;
+            LumiaPreviewExposure pair = manualSeedPreviewExposure;
+            if (pair == null || !pair.fresh(nowNs))
+                return null;
+            try {
+                int[] caps = characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+                int[] modes = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES);
+                boolean manual = false, aeOff = false;
+                if (caps != null) for (int cap:caps)
+                    if (cap == CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) manual = true;
+                if (modes != null) for (int mode:modes)
+                    if (mode == CameraMetadata.CONTROL_AE_MODE_OFF) aeOff = true;
+                List<CaptureRequest.Key<?>> keys = characteristics.getAvailableCaptureRequestKeys();
+                boolean requestKeys = keys != null &&
+                        keys.contains(CaptureRequest.CONTROL_AE_MODE) &&
+                        keys.contains(CaptureRequest.SENSOR_SENSITIVITY) &&
+                        keys.contains(CaptureRequest.SENSOR_EXPOSURE_TIME) &&
+                        keys.contains(CaptureRequest.SENSOR_FRAME_DURATION) &&
+                        keys.contains(CaptureRequest.FLASH_MODE);
+                Range<Integer> iso = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+                Range<Long> exposure = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+                if (iso == null || exposure == null)
+                    return null;
+                return LumiaManualExposureSeed.qualifies(manual, aeOff, requestKeys,
+                        iso.getLower(), iso.getUpper(), exposure.getLower(), exposure.getUpper(),
+                        pair, SystemClock.elapsedRealtimeNanos()) ? pair : null;
+            } catch (RuntimeException e) {
+                // Incomplete or inconsistent vendor metadata cannot seed manual exposure.
+                return null;
+            }
+        }
+    }
+
+    /** Recheck the UI seed immediately before the existing preference action. */
+    public boolean isManualExposureSeedCurrent(LumiaPreviewExposure pair, long nowNs) {
+        synchronized (background_camera_lock) {
+            return pair != null && isManualExposureSeedEnabled() && !camera_settings.has_iso &&
+                    captureSession != null && manualSeedPreviewExposure != null &&
+                    manualSeedPreviewExposure.generation == coherentPreviewGeneration &&
+                    manualSeedPreviewExposure.fresh(nowNs) &&
+                    pair.generation == coherentPreviewGeneration && pair.fresh(nowNs);
+        }
+    }
+
     private boolean focus_distance_request_permitted = true;
 
     boolean permitsFocusDistanceRequest() {
@@ -1954,8 +2019,11 @@ public class CameraController2 extends CameraController {
         }
 
         this.context = context;
-        this.coherentExposureOverlay = "talkman".equals(Build.DEVICE) &&
+        this.coherentExposureDisplay = "talkman".equals(Build.DEVICE) &&
                 LumiaWindowsArc.flag("persist.debug.lumia.coherent_preview_exposure");
+        this.manualExposureSeed = "talkman".equals(Build.DEVICE) &&
+                LumiaWindowsArc.flag("persist.debug.lumia.manual_preview_seed");
+        this.coherentExposureOverlay = coherentExposureDisplay || manualExposureSeed;
         // A per-controller snapshot; preferences apply when the camera is reopened.
         this.strict_manual_focus_metadata = android.preference.PreferenceManager
                 .getDefaultSharedPreferences(context)
@@ -9631,7 +9699,8 @@ public class CameraController2 extends CameraController {
                             request.getTargets().contains(surface_texture) &&
                             result.getFrameNumber() > lastCoherentPreviewFrame) {
                         lastCoherentPreviewFrame = result.getFrameNumber();
-                        if (isCoherentPreviewExposureEnabled()) {
+                        manualSeedPreviewExposure = null;
+                        if (isCoherentPreviewExposureEnabled() || isManualExposureSeedEnabled()) {
                             Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
                             Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
                             Long exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
@@ -9642,6 +9711,18 @@ public class CameraController2 extends CameraController {
                                         iso != null ? iso : 0, exposure != null ? exposure : 0L,
                                         timestamp, coherentReceiptNs, coherentPreviewGeneration,
                                         ae != null && ae == CaptureResult.CONTROL_AE_STATE_SEARCHING);
+                                // The display may report a manual result, but it must
+                                // never be used to seed an Auto->Manual action.
+                                if (isManualExposureSeedEnabled() &&
+                                        LumiaManualExposureSeed.originatesAuto(
+                                                Integer.valueOf(CameraMetadata.CONTROL_AE_MODE_ON).equals(
+                                                        request.get(CaptureRequest.CONTROL_AE_MODE)),
+                                                Integer.valueOf(CameraMetadata.CONTROL_AE_MODE_ON).equals(
+                                                        result.get(CaptureResult.CONTROL_AE_MODE)),
+                                                Integer.valueOf(CameraMetadata.FLASH_MODE_OFF).equals(
+                                                        request.get(CaptureRequest.FLASH_MODE)),
+                                                !camera_settings.has_iso))
+                                    manualSeedPreviewExposure = coherentPreviewExposure;
                             } else {
                                 coherentPreviewExposure = null;
                             }
