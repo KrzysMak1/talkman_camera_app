@@ -1,13 +1,14 @@
 # Owner-local exact camera app build and source-level SDK verification
 
-This helper qualifies six exact reviewed application source pins.
+This helper qualifies seven exact reviewed application source pins.
 The default remains **App #29**; select App #31 explicitly to include its
 optional coherent preview ISO/exposure overlay, or App #35 for its integrated
 optional manual exposure seed and ordinary FPS menu qualification, or App #40
 for the integrated high-code cue, tap ROI lifecycle and new neutral Android
 histogram instrumentation source, or App #42 for the optional owner-only
 read-only tap AF/AE observation test source, or App #45 for its integrated
-normal JPEG provider-return timing diagnostic and stock NR row-cache optimization.
+normal JPEG provider-return timing diagnostic and stock NR row-cache optimization,
+or App #47 for its additional identity-gated stock NR first-pair input cache sharing.
 The labels are fixed choices,
 not arbitrary branches or Git refs.
 
@@ -19,8 +20,9 @@ not arbitrary branches or Git refs.
 | `40` | `bc7aa8b9f5311cec2a056cacd5b0ba4e38294554` | `baf1c0711a3be04aa718f2598c16805ef4883300` |
 | `42` | `67fc26d5bd71bef60f54887a1d4a32c07722bb8d` | `f672b76bb277a695079942090822c427bbea6eb3` |
 | `45` | `0050be77a6c1f99fc7cdd04d0e1561687d011438` | `063c34dd287495b06de610e8a2111946acbf6f79` |
+| `47` | `f4359e10572236d95fd41d7c999d458d402641a3` | `0bb6e1626b9dd0687af23a12f202512d62cada42` |
 
-All six reviewed pins have identical manifest, SDK/Gradle configuration and
+All seven reviewed pins have identical manifest, SDK/Gradle configuration and
 wrapper bytes:
 - Application ID `org.lineageos.lumiacamera`, manifest versionCode 9674,
   minSdk 24, compileSdk/targetSdk 36.
@@ -102,6 +104,19 @@ As with earlier pins, use the separate newer helper; the exact #45 source
 checkout itself retains the previous helper. Do not edit that checkout
 or bypass any source/SDK/task-plan check.
 
+For App #47 (including the #45 row-cache and #44 timing changes and the
+additional first-pair seed cache change), explicitly select its exact
+immutable pin with this newer helper:
+
+```sh
+git worktree add --detach /your/path/talkman-camera-app47 f4359e10572236d95fd41d7c999d458d402641a3
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app47 --source 47
+```
+
+As with other pins, use this separate newer helper; the exact #47 source
+checkout retains its previous helper. Do not edit that checkout or bypass
+any source/SDK/task-plan check.
+
 The default is **check-only**: exact HEAD/tree, clean worktree, tracked
 build config/wrapper bytes, no skip-worktree/assume-unchanged entries,
 SDK package presence/version, JDK17. It never invokes Gradle, signs or
@@ -171,6 +186,23 @@ is a scoped normal JPEG row-update observation, not durable file bytes or
 displayed-preview recovery. Any owner instrumentation/manual observation
 requires a separately qualified owner workflow; no instrumentation is run
 by this helper and no real timing/quality result is inferred.
+
+For App #47, keep its explicit selection as well:
+
+```sh
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app47 --source 47 --build
+```
+
+Both stock NR changes in #47 (including #45) have neutral in-memory host
+computation evidence ([row-cache and seed test notes](../nr-rowcache/README.md)):
+identical tested float/ARGB output, modeled redundant copy counts, and a
+separate modeled dedicated first-pair input cache estimate. These are not
+measured Android heap/latency, JPEG codec equality or optical results. The
+#44 diagnostic remains provider row-update return, not physical preview or
+durable-file completion. A successful owner-requested production compile
+qualifies only the unsigned artifact and existing compile-only test sources;
+any separately qualified instrumentation/manual owner session remains
+outside this helper.
 
 The existing compile-only Android test task includes
 `LumiaHistogramHighCodeInstrumentedTest` on #40; instrumentation execution

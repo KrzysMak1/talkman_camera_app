@@ -17,19 +17,21 @@ class QualifyTest(unittest.TestCase):
             self.assertEqual((path/'ordinary.txt').read_text(),'ordinary neutral fixture\n')
     def test_reviewed_source_pins(self):
         self.assertEqual(q.DEFAULT_SOURCE,"29")
-        self.assertEqual(tuple(q.SOURCE_PINS), ("29","31","35","40","42","45"))
+        self.assertEqual(tuple(q.SOURCE_PINS), ("29","31","35","40","42","45","47"))
         self.assertEqual(q.source_pin("29"),("319fa456826a41c37afc700ee06048d3a3a181f2","f89461efd19d8005dcccfc84a4e8509fcdc3b899"))
         self.assertEqual(q.source_pin("31"),("db0fd4c1b48dd172741682bf8444e998c58b62c7","bc96bd46be2e6e746dc134d11f4167501390d0fd"))
         self.assertEqual(q.source_pin("35"),("ffd88f6a4518d0f88ef60d1af414c45545de53b8","87c6141d45154a054eea9c183376d84c2bf3ced1"))
         self.assertEqual(q.source_pin("40"),("bc7aa8b9f5311cec2a056cacd5b0ba4e38294554","baf1c0711a3be04aa718f2598c16805ef4883300"))
         self.assertEqual(q.source_pin("42"),("67fc26d5bd71bef60f54887a1d4a32c07722bb8d","f672b76bb277a695079942090822c427bbea6eb3"))
         self.assertEqual(q.source_pin("45"),("0050be77a6c1f99fc7cdd04d0e1561687d011438","063c34dd287495b06de610e8a2111946acbf6f79"))
+        self.assertEqual(q.source_pin("47"),("f4359e10572236d95fd41d7c999d458d402641a3","0bb6e1626b9dd0687af23a12f202512d62cada42"))
         self.assertEqual(q.argument_parser().parse_args(["--repo","/ordinary/project"]).source,"29")
         self.assertEqual(q.argument_parser().parse_args(["--repo","/ordinary/project","--source","31"]).source,"31")
         self.assertEqual(q.argument_parser().parse_args(["--repo","/ordinary/project","--source","35"]).source,"35")
         self.assertEqual(q.argument_parser().parse_args(["--repo","/ordinary/project","--source","40"]).source,"40")
         self.assertEqual(q.argument_parser().parse_args(["--repo","/ordinary/project","--source","42"]).source,"42")
         self.assertEqual(q.argument_parser().parse_args(["--repo","/ordinary/project","--source","45"]).source,"45")
+        self.assertEqual(q.argument_parser().parse_args(["--repo","/ordinary/project","--source","47"]).source,"47")
         src=pathlib.Path(q.__file__).read_text()
         self.assertIn("verify_checkout(repo,args.source)",src)
         self.assertIn("build(repo,tools,args.online,args.source)",src)
@@ -37,7 +39,7 @@ class QualifyTest(unittest.TestCase):
     def test_check_only_entrypoint_for_all_pins(self):
         # Source/toolchain checks are stubbed only here to exercise the real CLI
         # routing without a full Android checkout or SDK; no build is executed.
-        for selection in (None, "29", "31", "35", "40", "42", "45"):
+        for selection in (None, "29", "31", "35", "40", "42", "45", "47"):
             source = selection or "29"
             commit, tree = q.source_pin(source)
             repo = pathlib.Path("/ordinary/project").resolve()
