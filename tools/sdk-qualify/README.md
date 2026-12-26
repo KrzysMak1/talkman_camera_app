@@ -1,9 +1,11 @@
 # Owner-local exact camera app build and source-level SDK verification
 
-This helper qualifies three exact reviewed application source pins.
+This helper qualifies four exact reviewed application source pins.
 The default remains **App #29**; select App #31 explicitly to include its
 optional coherent preview ISO/exposure overlay, or App #35 for its integrated
-optional manual exposure seed and ordinary FPS menu qualification. The labels are fixed choices,
+optional manual exposure seed and ordinary FPS menu qualification, or App #40
+for the integrated high-code cue, tap ROI lifecycle and new neutral Android
+histogram instrumentation source. The labels are fixed choices,
 not arbitrary branches or Git refs.
 
 | `--source` | Immutable commit | Exact tree |
@@ -11,8 +13,9 @@ not arbitrary branches or Git refs.
 | `29` (default) | `319fa456826a41c37afc700ee06048d3a3a181f2` | `f89461efd19d8005dcccfc84a4e8509fcdc3b899` |
 | `31` | `db0fd4c1b48dd172741682bf8444e998c58b62c7` | `bc96bd46be2e6e746dc134d11f4167501390d0fd` |
 | `35` | `ffd88f6a4518d0f88ef60d1af414c45545de53b8` | `87c6141d45154a054eea9c183376d84c2bf3ced1` |
+| `40` | `bc7aa8b9f5311cec2a056cacd5b0ba4e38294554` | `baf1c0711a3be04aa718f2598c16805ef4883300` |
 
-All three reviewed pins have identical manifest, SDK/Gradle configuration and
+All four reviewed pins have identical manifest, SDK/Gradle configuration and
 wrapper bytes:
 - Application ID `org.lineageos.lumiacamera`, manifest versionCode 9674,
   minSdk 24, compileSdk/targetSdk 36.
@@ -58,6 +61,19 @@ git worktree add --detach /your/path/talkman-camera-app35 ffd88f6a4518d0f88ef60d
 python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app35 --source 35
 ```
 
+For App #40 and its new neutral Android instrumentation source, explicitly
+select the exact immutable pin with this newer helper:
+
+```sh
+git worktree add --detach /your/path/talkman-camera-app40 bc7aa8b9f5311cec2a056cacd5b0ba4e38294554
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app40 --source 40
+```
+
+The owner checklist in #40 was written before this exact pin was added.
+Use the separate newer helper as shown; do not edit the source checkout or
+change its previous helper to bypass any check. This does not qualify a
+later aggregate or arbitrary branch.
+
 The default is **check-only**: exact HEAD/tree, clean worktree, tracked
 build config/wrapper bytes, no skip-worktree/assume-unchanged entries,
 SDK package presence/version, JDK17. It never invokes Gradle, signs or
@@ -84,6 +100,16 @@ For App #35, keep its explicit selection as well:
 ```sh
 python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app35 --source 35 --build
 ```
+
+For App #40, keep its explicit selection as well:
+
+```sh
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app40 --source 40 --build
+```
+
+The existing compile-only Android test task includes
+`LumiaHistogramHighCodeInstrumentedTest` on #40; instrumentation execution
+remains the separate owner-local workflow.
 
 Gradle runs the existing pinned wrapper with no daemon, forced task rerun
 and no build cache. The expected release APK must be absent before the
