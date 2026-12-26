@@ -160,6 +160,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
     private HistogramType histogram_type = HistogramType.HISTOGRAM_TYPE_VALUE;
     private int [] histogram;
+    private final boolean lumiaHistogramHighCode = LumiaWindowsArc.flag("persist.debug.lumia.histogram_highcode");
+    private final java.util.concurrent.atomic.AtomicLong highCodeGeneration = lumiaHistogramHighCode ? new java.util.concurrent.atomic.AtomicLong() : null;
+    private volatile LumiaHistogramHighCode highCodeSample;
     private long last_histogram_time_ms; // time the last histogram was updated
 
     private boolean want_zebra_stripes; // whether to generate zebra stripes bitmap, requires want_preview_bitmap==true and use_preview_bitmap_small==true
@@ -1476,6 +1479,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      *                            this field is ignored.
      */
     private void closeCamera(boolean async, final CloseCameraCallback closeCameraCallback) {
+        clearHistogramHighCode();
         if( lumiaNrMotion != null ) lumiaNrMotion.reset();
         long debug_time = 0;
         if( MyDebug.LOG ) {
@@ -1607,6 +1611,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      *                     that (e.g., on a background thread).
      */
     public void pausePreview(boolean stop_preview) {
+        clearHistogramHighCode();
         long debug_time = 0;
         if( MyDebug.LOG ) {
             Log.d(TAG, "pausePreview()");
@@ -1990,6 +1995,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     /** Called from UI thread after openCameraCore() completes on the background thread.
      */
     private void cameraOpened() {
+        clearHistogramHighCode();
         long debug_time = 0;
         if( MyDebug.LOG ) {
             Log.d(TAG, "cameraOpened()");
@@ -5128,6 +5134,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     public void switchVideo(boolean during_startup, boolean change_user_pref) {
+        clearHistogramHighCode();
         if( MyDebug.LOG )
             Log.d(TAG, "switchVideo()");
         if( camera_controller == null && during_startup ) {
@@ -5704,6 +5711,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         final long pressNs = System.nanoTime();
         ++shotGeneration;
         LumiaWindowsArc.mark("press");
+        clearHistogramHighCode();
         if( MyDebug.LOG )
             Log.d(TAG, "takePicturePressed");
         if( camera_controller == null ) {
@@ -7526,6 +7534,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
         //if( camera_controller != null && !this.isTakingPhotoOrOnTimer() && !is_preview_started ) {
         if( camera_controller != null && !this.isTakingPhotoOrOnTimer() && preview_started_state == PREVIEW_NOT_STARTED ) {
+            clearHistogramHighCode();
             if( MyDebug.LOG )
                 Log.d(TAG, "starting the camera preview");
             {
@@ -8885,6 +8894,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     private void freePreviewBitmap() {
+        clearHistogramHighCode();
         if( MyDebug.LOG )
             Log.d(TAG, "freePreviewBitmap");
         cancelRefreshPreviewBitmap();
@@ -9046,12 +9056,36 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
     }
 
+    private void clearHistogramHighCode() {
+        if (highCodeGeneration != null) {
+            highCodeGeneration.incrementAndGet();
+            highCodeSample = null;
+        }
+    }
+
+    private boolean histogramHighCodeScope() {
+        CameraController controller = camera_controller;
+        return lumiaHistogramHighCode && want_histogram && histogram_type == HistogramType.HISTOGRAM_TYPE_LUMINANCE &&
+                !is_video && !is_paused && !applicationInterface.isPreviewInBackground() && isPreviewStarted() &&
+                !isTakingPhotoOrOnTimer() && controller instanceof CameraController2 && !controller.shouldCoverPreview();
+    }
+
+    /** Same existing bitmap histogram only; no extra stream, no sensor RAW claim. */
+    public LumiaHistogramHighCode getHistogramHighCode(int[] displayedHistogram) {
+        LumiaHistogramHighCode sample = highCodeSample;
+        if (!histogramHighCodeScope() || sample == null || histogram != displayedHistogram ||
+                !sample.current(highCodeGeneration.get(), SystemClock.elapsedRealtime())) return null;
+        return sample;
+    }
+
     public void enableHistogram(HistogramType histogram_type) {
+        if (!want_histogram || this.histogram_type != histogram_type) clearHistogramHighCode();
         this.want_histogram = true;
         this.histogram_type = histogram_type;
     }
 
     public void disableHistogram() {
+        if (want_histogram) clearHistogramHighCode();
         this.want_histogram = false;
     }
 
@@ -9151,6 +9185,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
     private static class RefreshPreviewBitmapTaskResult {
         int [] new_histogram;
+        LumiaHistogramHighCode newHighCode;
         Bitmap new_zebra_stripes_bitmap;
         Bitmap new_focus_peaking_bitmap;
         Bitmap preview_bitmap_full_copy;
@@ -9166,6 +9201,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         private final WeakReference<Bitmap> focus_peaking_bitmap_bufferReference;
         private final WeakReference<Bitmap> focus_peaking_bitmap_buffer_tempReference;
         private final boolean update_histogram;
+        private final WeakReference<CameraController> highCodeController;
+        private final long highCodeGeneration;
         private final boolean update_preshot;
         private final int preview_bitmap_full_w;
         private final int preview_bitmap_full_h;
@@ -9177,6 +9214,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             this.focus_peaking_bitmap_bufferReference = new WeakReference<>(preview.focus_peaking_bitmap_buffer);
             this.focus_peaking_bitmap_buffer_tempReference = new WeakReference<>(preview.focus_peaking_bitmap_buffer_temp);
             this.update_histogram = update_histogram;
+            boolean highCode = update_histogram && preview.histogramHighCodeScope();
+            this.highCodeController = highCode ? new WeakReference<>(preview.camera_controller) : null;
+            this.highCodeGeneration = highCode ? preview.highCodeGeneration.get() : 0;
             this.update_preshot = update_preshot;
             this.preview_bitmap_full_w = preview_bitmap_full_w;
             this.preview_bitmap_full_h = preview_bitmap_full_h;
@@ -9213,8 +9253,19 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 if( MyDebug.LOG )
                     Log.d(TAG, "time before getBitmap: " + (System.currentTimeMillis() - debug_time));
                 TextureView textureView = (TextureView)preview.cameraSurface;
+                long highCodeReceivedMs = 0;
                 if( preview_bitmap != null ) {
-                    textureView.getBitmap(preview_bitmap);
+                    if (highCodeController != null && textureView.isAvailable()) {
+                        long before = SystemClock.elapsedRealtime();
+                        int generationBefore = preview_bitmap.getGenerationId();
+                        Bitmap sampled = textureView.getBitmap(preview_bitmap);
+                        // TextureView returns the original Bitmap even when its native copy fails.
+                        // Only a changed readback generation is eligible for the optional cue.
+                        if (sampled == preview_bitmap && textureView.isAvailable() &&
+                                generationBefore != preview_bitmap.getGenerationId()) highCodeReceivedMs = before;
+                    } else {
+                        textureView.getBitmap(preview_bitmap);
+                    }
                     if( MyDebug.LOG )
                         Log.d(TAG, "time after getBitmap: " + (System.currentTimeMillis() - debug_time));
                 }
@@ -9256,7 +9307,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
                     {
                         JavaImageFunctionsHDR.ComputeHistogramApplyFunction.Type java_type;
-                        switch( preview.histogram_type ) {
+                        HistogramType actualHistogramType = preview.histogram_type;
+                        switch( actualHistogramType ) {
                             case HISTOGRAM_TYPE_RGB:
                                 java_type = JavaImageFunctionsHDR.ComputeHistogramApplyFunction.Type.TYPE_RGB;
                                 break;
@@ -9278,6 +9330,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                         JavaImageFunctionsHDR.ComputeHistogramApplyFunction function = new JavaImageFunctionsHDR.ComputeHistogramApplyFunction(java_type);
                         JavaImageProcessing.applyFunction(function, preview_bitmap, null, 0, 0, preview_bitmap.getWidth(), preview_bitmap.getHeight());
                         result.new_histogram = function.getHistogram();
+                        if (highCodeController != null && actualHistogramType == HistogramType.HISTOGRAM_TYPE_LUMINANCE)
+                            result.newHighCode = LumiaHistogramHighCode.measure(result.new_histogram, highCodeGeneration, highCodeReceivedMs);
                     }
 
                     if( MyDebug.LOG ) {
@@ -9400,8 +9454,17 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 return;
             }
 
-            if( result.new_histogram != null )
+            if( result.new_histogram != null ) {
                 preview.histogram = result.new_histogram;
+                if (preview.lumiaHistogramHighCode) {
+                    preview.highCodeSample = null;
+                    LumiaHistogramHighCode sample = result.newHighCode;
+                    if (sample != null && highCodeController != null && highCodeController.get() == preview.camera_controller &&
+                            preview_bitmapReference.get() == preview.preview_bitmap && preview.histogramHighCodeScope() &&
+                            sample.current(preview.highCodeGeneration.get(), SystemClock.elapsedRealtime()))
+                        preview.highCodeSample = sample;
+                }
+            }
 			/*if( MyDebug.LOG && preview.histogram != null ) {
 				for(int i=0;i<preview.histogram.length;i++)
 					Log.d(TAG, "    histogram[" + i + "]: " + preview.histogram[i]);
