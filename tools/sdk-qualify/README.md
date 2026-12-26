@@ -1,12 +1,14 @@
 # Owner-local exact camera app build and source-level SDK verification
 
-This helper qualifies five exact reviewed application source pins.
+This helper qualifies six exact reviewed application source pins.
 The default remains **App #29**; select App #31 explicitly to include its
 optional coherent preview ISO/exposure overlay, or App #35 for its integrated
 optional manual exposure seed and ordinary FPS menu qualification, or App #40
 for the integrated high-code cue, tap ROI lifecycle and new neutral Android
 histogram instrumentation source, or App #42 for the optional owner-only
-read-only tap AF/AE observation test source. The labels are fixed choices,
+read-only tap AF/AE observation test source, or App #45 for its integrated
+normal JPEG provider-return timing diagnostic and stock NR row-cache optimization.
+The labels are fixed choices,
 not arbitrary branches or Git refs.
 
 | `--source` | Immutable commit | Exact tree |
@@ -16,8 +18,9 @@ not arbitrary branches or Git refs.
 | `35` | `ffd88f6a4518d0f88ef60d1af414c45545de53b8` | `87c6141d45154a054eea9c183376d84c2bf3ced1` |
 | `40` | `bc7aa8b9f5311cec2a056cacd5b0ba4e38294554` | `baf1c0711a3be04aa718f2598c16805ef4883300` |
 | `42` | `67fc26d5bd71bef60f54887a1d4a32c07722bb8d` | `f672b76bb277a695079942090822c427bbea6eb3` |
+| `45` | `0050be77a6c1f99fc7cdd04d0e1561687d011438` | `063c34dd287495b06de610e8a2111946acbf6f79` |
 
-All five reviewed pins have identical manifest, SDK/Gradle configuration and
+All six reviewed pins have identical manifest, SDK/Gradle configuration and
 wrapper bytes:
 - Application ID `org.lineageos.lumiacamera`, manifest versionCode 9674,
   minSdk 24, compileSdk/targetSdk 36.
@@ -87,6 +90,18 @@ python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path
 The App #42 source checkout retains its earlier helper; use this reviewed
 separate helper rather than editing the source checkout or bypassing any check.
 
+For App #45 (including its preceding #44 timing diagnostic), explicitly
+select the exact immutable pin with this newer helper:
+
+```sh
+git worktree add --detach /your/path/talkman-camera-app45 0050be77a6c1f99fc7cdd04d0e1561687d011438
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app45 --source 45
+```
+
+As with earlier pins, use the separate newer helper; the exact #45 source
+checkout itself retains the previous helper. Do not edit that checkout
+or bypass any source/SDK/task-plan check.
+
 The default is **check-only**: exact HEAD/tree, clean worktree, tracked
 build config/wrapper bytes, no skip-worktree/assume-unchanged entries,
 SDK package presence/version, JDK17. It never invokes Gradle, signs or
@@ -138,6 +153,24 @@ one owner tap and a disposable session (the standard runner may finish the
 app/test process). OFF observes the effective app getter, not proof the
 literal property was read. If the owner cannot establish the separate
 qualified test workflow, do not report the observation as passed.
+
+For App #45, keep its explicit selection as well:
+
+```sh
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app45 --source 45 --build
+```
+
+This qualifies an owner-requested production compile and unsigned release
+artifact plus the existing compile-only Android test sources, not a signed
+installable update or test APK. The row-cache neutral in-memory host evidence
+([test notes](../nr-rowcache/README.md)) compares stock computation float and
+ARGB outputs and modeled copy counts; it does not qualify Android Bitmap,
+JPEG codec output, measured latency or handset performance. The preceding
+provider-return timing diagnostic ([test notes](../capture-latency/README.md))
+is a scoped normal JPEG row-update observation, not durable file bytes or
+displayed-preview recovery. Any owner instrumentation/manual observation
+requires a separately qualified owner workflow; no instrumentation is run
+by this helper and no real timing/quality result is inferred.
 
 The existing compile-only Android test task includes
 `LumiaHistogramHighCodeInstrumentedTest` on #40; instrumentation execution
