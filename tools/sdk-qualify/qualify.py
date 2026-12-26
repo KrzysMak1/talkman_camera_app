@@ -21,6 +21,8 @@ SOURCE_PINS={
           "87c6141d45154a054eea9c183376d84c2bf3ced1"),
     "40":("bc7aa8b9f5311cec2a056cacd5b0ba4e38294554",
           "baf1c0711a3be04aa718f2598c16805ef4883300"),
+    "42":("67fc26d5bd71bef60f54887a1d4a32c07722bb8d",
+          "f672b76bb277a695079942090822c427bbea6eb3"),
 }
 PIN_CONFIG={
     "app/build.gradle":"e88ead2dc9eac3cc32fef5123bcaec03343d0234",
@@ -68,7 +70,7 @@ def _verify_checkout_identity(repo,commit,tree):
 def verify_checkout(repo,source=DEFAULT_SOURCE):
     commit,tree=source_pin(source)
     actual_commit,actual_tree=_verify_checkout_identity(repo,commit,tree)
-    # These bytes are independently identical at both reviewed pins.
+    # These bytes are independently identical at all reviewed pins.
     for rel,expected in PIN_CONFIG.items():
         if _git(repo,"hash-object","--no-filters",rel)!=expected:
             raise QualificationError("tracked build config or wrapper differs from pin")
