@@ -82,6 +82,31 @@ public class CameraController2 extends CameraController {
 
     private final Context context;
     private final boolean strict_manual_focus_metadata;
+    private final boolean coherentExposureOverlay;
+    private volatile LumiaPreviewExposure coherentPreviewExposure;
+    private long lastCoherentPreviewFrame = -1; // background_camera_lock
+    private long lastCoherentPreviewSensorNs; // background_camera_lock
+    private long coherentPreviewGeneration; // background_camera_lock
+
+    private void clearCoherentPreviewExposure() {
+        if (!coherentExposureOverlay) return;
+        coherentPreviewExposure = null;
+        lastCoherentPreviewFrame = -1;
+        lastCoherentPreviewSensorNs = 0;
+        coherentPreviewGeneration++;
+    }
+
+    /** Display-only choice; never feeds existing capture/AE/ARC state. */
+    public boolean isCoherentPreviewExposureEnabled() {
+        return coherentExposureOverlay && "0".equals(cameraIdS) &&
+                sessionType == SessionType.SESSIONTYPE_NORMAL && !previewIsVideoMode &&
+                !LumiaWindowsArc.enabled(context);
+    }
+
+    public LumiaPreviewExposure getCoherentPreviewExposure(long nowNs) {
+        LumiaPreviewExposure snapshot = coherentPreviewExposure;
+        return snapshot != null && snapshot.fresh(nowNs) ? snapshot : null;
+    }
     private boolean focus_distance_request_permitted = true;
 
     boolean permitsFocusDistanceRequest() {
@@ -1929,6 +1954,8 @@ public class CameraController2 extends CameraController {
         }
 
         this.context = context;
+        this.coherentExposureOverlay = "talkman".equals(Build.DEVICE) &&
+                LumiaWindowsArc.flag("persist.debug.lumia.coherent_preview_exposure");
         // A per-controller snapshot; preferences apply when the camera is reopened.
         this.strict_manual_focus_metadata = android.preference.PreferenceManager
                 .getDefaultSharedPreferences(context)
@@ -2249,6 +2276,7 @@ public class CameraController2 extends CameraController {
                 if( MyDebug.LOG )
                     Log.d(TAG, "close capture session");
                 captureSession.close();
+                clearCoherentPreviewExposure();
                 captureSession = null;
             }
             if( extensionSession != null ) {
@@ -6455,6 +6483,7 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "camera: " + camera);
                             Log.d(TAG, "previewBuilder: " + previewBuilder);
                         }
+                        clearCoherentPreviewExposure();
                         captureSession = session;
                         extensionSession = eSession;
                         lumiaSession = target;
@@ -6483,6 +6512,7 @@ public class CameraController2 extends CameraController {
                             // we indicate that we failed to start the preview by setting captureSession back to null
                             // this will cause a CameraControllerException to be thrown below (if wait_until_started==true),
                             // or via the on_failed callback (if wait_until_started==false)
+                            clearCoherentPreviewExposure();
                             captureSession = null;
                             extensionSession = null;
                         }
@@ -9559,6 +9589,8 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureCompleted(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull TotalCaptureResult result) {
+            // Receipt time must precede any trace/synchronization work.
+            final long coherentReceiptNs = coherentExposureOverlay ? SystemClock.elapsedRealtimeNanos() : 0L;
             /*if( MyDebug.LOG )
                 Log.d(TAG, "onCaptureCompleted");*/
             if( MyDebug.LOG ) {
@@ -9590,6 +9622,32 @@ public class CameraController2 extends CameraController {
                                 iso != null ? iso : 0, exposureNs != null ? exposureNs : 0L))
                             logNrExposure(trace);
                         else lumiaNrExposureTrace = null;
+                    }
+                }
+            }
+            if (coherentExposureOverlay && request.getTag() == null) {
+                synchronized (background_camera_lock) {
+                    if (session == captureSession && surface_texture != null &&
+                            request.getTargets().contains(surface_texture) &&
+                            result.getFrameNumber() > lastCoherentPreviewFrame) {
+                        lastCoherentPreviewFrame = result.getFrameNumber();
+                        if (isCoherentPreviewExposureEnabled()) {
+                            Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
+                            Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+                            Long exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+                            Integer ae = result.get(CaptureResult.CONTROL_AE_STATE);
+                            if (timestamp != null && timestamp > lastCoherentPreviewSensorNs) {
+                                lastCoherentPreviewSensorNs = timestamp;
+                                coherentPreviewExposure = LumiaPreviewExposure.create(
+                                        iso != null ? iso : 0, exposure != null ? exposure : 0L,
+                                        timestamp, coherentReceiptNs, coherentPreviewGeneration,
+                                        ae != null && ae == CaptureResult.CONTROL_AE_STATE_SEARCHING);
+                            } else {
+                                coherentPreviewExposure = null;
+                            }
+                        } else {
+                            coherentPreviewExposure = null;
+                        }
                     }
                 }
             }
