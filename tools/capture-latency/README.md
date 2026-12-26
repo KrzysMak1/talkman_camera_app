@@ -76,8 +76,51 @@ two intervals between separately matched ordinary sessions, but should not
 report them as optical performance or physical write timings. The required
 isolation flag is an owner assertion; it cannot independently correlate marks.
 
+## Repeated isolated A/B observations
+
+For a descriptive comparison, preselect the same neutral target, handset,
+lighting, ordinary stock scope and repeat count for A and B. The owner
+independently establishes the no synchronous/background ARC, no RAW/RAW+JPEG,
+no Living Image and other stock conditions above. **Each** included shot
+must be one independently isolated, matching five-mark set in one session,
+with no overlap or uncertain identity. The five input fields for a shot are
+exactly the existing `press request jpeg_native shutter_ready
+scoped_publish_update_return` microsecond values, in that order. Never join
+marks from different shots or rely on their absolute clock origins.
+
+Use the numeric-only `aggregate.py` helper to enter each qualifying set,
+and separately report every attempted shot that was inconclusive
+(missing/repeated mark, overlap, scope/process uncertainty, timeout, etc.).
+It does not read logs, files, media, invoke a device, perform capture,
+change settings or upload anything; the owner manually transcribes values.
+The explicit `--confirm-owner-isolation` flag is the owner's assertion,
+not proof of shot identity or conditions. Example with synthetic numbers:
+
+```sh
+python -B tools/capture-latency/aggregate.py --confirm-owner-isolation \
+  --control-inconclusive 1 --candidate-inconclusive 0 \
+  --control-shot 1000 1100 1300 1800 2200 \
+  --control-shot 3000 3100 3300 3800 4300 \
+  --candidate-shot 5000 5100 5300 5650 6000 \
+  --candidate-shot 7000 7100 7300 7700 8000
+```
+
+The helper computes each shot's two separate press-relative endpoint
+intervals via the existing `measure.intervals` arithmetic. It summarizes
+included, inconclusive and attempted counts per condition, nearest-rank
+p50 (rank ceil(0.50*n), not interpolation) and p95 (rank ceil(0.95*n)).
+For fewer than 20 included samples p95 is explicitly null, not an
+extrapolated percentile; report enough ordinary isolated attempts in
+both conditions if tail comparison matters. If a group has no qualifying
+shots, its endpoints are null. Candidate-minus-control values are
+differences of the independent descriptive percentiles, not paired-shot
+differences or statistical significance; unequal included counts remain
+visible. Inconclusive attempts are never counted as zero latency or
+silently discarded. A reported difference does not establish a hardware,
+optical, first-visible-preview or durable-file timing improvement.
+
 Host-only verification in the matching reviewed source checkout:
-`cd tools/capture-latency && python -B -m unittest -v test_measure`.
+`cd tools/capture-latency && python -B -m unittest -v test_measure test_aggregate`.
 These tests verify ordinary numerical intervals (including either endpoint
-ordering), CLI output and exact source-stage bindings; no Android SDK,
+ordering), count-aware p50/p95 summaries, CLI output and exact source-stage bindings; no Android SDK,
 instrumentation, installation or handset execution is implied.
