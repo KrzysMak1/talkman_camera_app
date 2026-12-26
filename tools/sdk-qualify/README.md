@@ -1,16 +1,18 @@
 # Owner-local exact camera app build and source-level SDK verification
 
-This helper qualifies either of two exact reviewed application source pins.
+This helper qualifies three exact reviewed application source pins.
 The default remains **App #29**; select App #31 explicitly to include its
-optional coherent preview ISO/exposure overlay. The labels are fixed choices,
+optional coherent preview ISO/exposure overlay, or App #35 for its integrated
+optional manual exposure seed and ordinary FPS menu qualification. The labels are fixed choices,
 not arbitrary branches or Git refs.
 
 | `--source` | Immutable commit | Exact tree |
 | --- | --- | --- |
 | `29` (default) | `319fa456826a41c37afc700ee06048d3a3a181f2` | `f89461efd19d8005dcccfc84a4e8509fcdc3b899` |
 | `31` | `db0fd4c1b48dd172741682bf8444e998c58b62c7` | `bc96bd46be2e6e746dc134d11f4167501390d0fd` |
+| `35` | `ffd88f6a4518d0f88ef60d1af414c45545de53b8` | `87c6141d45154a054eea9c183376d84c2bf3ced1` |
 
-Both reviewed pins have identical manifest, SDK/Gradle configuration and
+All three reviewed pins have identical manifest, SDK/Gradle configuration and
 wrapper bytes:
 - Application ID `org.lineageos.lumiacamera`, manifest versionCode 9674,
   minSdk 24, compileSdk/targetSdk 36.
@@ -31,7 +33,7 @@ resolved tools before a successful build.
 
 Keep the helper in the newer tools checkout and use a separate clean
 detached checkout of the exact source pin (the helper itself is not part
-of #29; use this updated helper for either checkout). From the repository with
+of #29; use this updated helper for any listed checkout). From the repository with
 the selected commit available:
 
 ```sh
@@ -47,6 +49,13 @@ For the optional App #31 source, explicitly select its immutable pin:
 ```sh
 git worktree add --detach /your/path/talkman-camera-app31 db0fd4c1b48dd172741682bf8444e998c58b62c7
 python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app31 --source 31
+```
+
+For the combined App #35 source, select its exact immutable pin:
+
+```sh
+git worktree add --detach /your/path/talkman-camera-app35 ffd88f6a4518d0f88ef60d1af414c45545de53b8
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app35 --source 35
 ```
 
 The default is **check-only**: exact HEAD/tree, clean worktree, tracked
@@ -68,6 +77,12 @@ For App #31, keep its explicit selection in the build command:
 
 ```sh
 python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app31 --source 31 --build
+```
+
+For App #35, keep its explicit selection as well:
+
+```sh
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app35 --source 35 --build
 ```
 
 Gradle runs the existing pinned wrapper with no daemon, forced task rerun
