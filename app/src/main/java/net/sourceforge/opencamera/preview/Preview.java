@@ -5,6 +5,7 @@ import net.sourceforge.opencamera.JavaImageFunctionsPreview;
 import net.sourceforge.opencamera.JavaImageProcessing;
 import net.sourceforge.opencamera.cameracontroller.RawImage;
 import net.sourceforge.opencamera.LumiaWindowsArc;
+import net.sourceforge.opencamera.LumiaNrMotion;
 import net.sourceforge.opencamera.MainActivity;
 import net.sourceforge.opencamera.MyDebug;
 import net.sourceforge.opencamera.R;
@@ -392,6 +393,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     private boolean take_photo_after_autofocus; // set to take a photo when the in-progress autofocus has completed; if setting, remember to call camera_controller.setCaptureFollowAutofocusHint()
     private boolean successfully_focused;
     private long successfully_focused_time = -1;
+
+    // Independent stock-NR experiment; no sensor work at the default setting.
+    private final LumiaNrMotion lumiaNrMotion = "talkman".equals(Build.DEVICE) &&
+            LumiaWindowsArc.flag("persist.debug.lumia.nr_motion_cap") ? new LumiaNrMotion() : null;
 
     // accelerometer and geomagnetic sensor info
     private static final float sensor_alpha = 0.8f; // for filter
@@ -1471,6 +1476,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      *                            this field is ignored.
      */
     private void closeCamera(boolean async, final CloseCameraCallback closeCameraCallback) {
+        if( lumiaNrMotion != null ) lumiaNrMotion.reset();
         long debug_time = 0;
         if( MyDebug.LOG ) {
             Log.d(TAG, "closeCamera()");
@@ -1990,6 +1996,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             debug_time = System.currentTimeMillis();
         }
         if( camera_controller != null ) {
+            // Every successfully installed controller starts without earlier motion evidence,
+            // including reopen paths which bypass closeCamera().
+            if( lumiaNrMotion != null ) lumiaNrMotion.reset();
             Activity activity = (Activity)Preview.this.getContext();
             /*if( MyDebug.LOG )
                 Log.d(TAG, "intent: " + activity.getIntent());
@@ -7215,6 +7224,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
             if( MyDebug.LOG )
                 Log.d(TAG, "about to call takePicture");
+            if( lumiaNrMotion != null && camera_controller instanceof CameraController2 )
+                ((CameraController2) camera_controller).setLumiaNrMotion(lumiaNrMotion);
             camera_controller.takePicture(pictureCallback, errorCallback);
             count_cameraTakePicture++;
             if( MyDebug.LOG ) {
@@ -7628,6 +7639,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     public void onAccelerometerSensorChanged(SensorEvent event) {
+        if( lumiaNrMotion != null && !app_is_paused && camera_controller != null )
+            lumiaNrMotion.sample(event.timestamp, event.values[0], event.values[1], event.values[2]);
 		/*if( MyDebug.LOG )
     		Log.d(TAG, "onAccelerometerSensorChanged: " + event.values[0] + ", " + event.values[1] + ", " + event.values[2]);*/
 
