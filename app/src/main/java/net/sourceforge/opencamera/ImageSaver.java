@@ -2498,7 +2498,17 @@ public class ImageSaver extends Thread {
                                 }
                             }
                             contentValues.put(MediaStore.Images.Media.IS_PENDING, 0);
-                            main_activity.getContentResolver().update(saveUri, contentValues, null, null);
+                            final int publishedRows = main_activity.getContentResolver().update(saveUri, contentValues, null, null);
+                            // Diagnostic for this normal JPEG row update only. These gates do not
+                            // establish stock capture: synchronous ARC, RAW or Living Image may accompany it.
+                            // This is not durable storage, actual gallery visibility, or final ARC replacement.
+                            if (LumiaWindowsArc.timing() && publishedRows==1 && "talkman".equals(Build.DEVICE)
+                                    && !background && !raw_only && !request.image_capture_intent
+                                    && request.using_camera2 && !request.using_camera_extensions && !request.is_front_facing
+                                    && request.process_type==Request.ProcessType.NORMAL
+                                    && request.jpeg_images!=null && request.jpeg_images.size()==1
+                                    && request.image_format==Request.ImageFormat.STD)
+                                LumiaWindowsArc.mark("scoped_publish_update_return");
                         }
 
                         // no need to broadcast when using mediastore method
