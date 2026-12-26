@@ -649,8 +649,18 @@ public class JavaImageFunctionsHDR {
             fast_bitmap_orig = new JavaImageProcessing.FastAccessBitmap[n_threads];
 
             for(int i=0;i<n_threads;i++) {
-                fast_bitmap_new[i] = new JavaImageProcessing.FastAccessBitmap(bitmap_new);
-                fast_bitmap_orig[i] = new JavaImageProcessing.FastAccessBitmap(bitmap_orig);
+                // applyFunction's full-height worker bands start at i*height/n_threads.
+                // Prewarm at the first valid aligned row plus the existing two-row halo,
+                // or retain the row-zero preload for a band without aligned overlap.
+                int start_y = i*height/n_threads;
+                int stop_y = (i+1)*height/n_threads;
+                int first_y = Math.max(start_y, -offset_y_new);
+                int first_new_y = first_y+offset_y_new;
+                boolean overlap = first_y < stop_y && first_new_y >= 0 && first_new_y < height;
+                int orig_cache_y = overlap ? Math.min(first_y+2, height-1) : 0;
+                int new_cache_y = overlap ? Math.min(first_new_y+2, height-1) : 0;
+                fast_bitmap_new[i] = new JavaImageProcessing.FastAccessBitmap(bitmap_new, new_cache_y);
+                fast_bitmap_orig[i] = new JavaImageProcessing.FastAccessBitmap(bitmap_orig, orig_cache_y);
             }
         }
 

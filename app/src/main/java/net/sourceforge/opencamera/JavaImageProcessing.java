@@ -34,12 +34,16 @@ public class JavaImageProcessing {
         private int cache_y = -1;
 
         FastAccessBitmap(Bitmap bitmap) {
+            this(bitmap, 0);
+        }
+
+        FastAccessBitmap(Bitmap bitmap, int firstCacheY) {
             this.bitmap = bitmap;
             this.bitmap_width = bitmap.getWidth();
             this.cache_height = Math.min(128, bitmap.getHeight());
             this.cache_pixels_i = new int[bitmap_width*cache_height];
-            // better for performance to initialise the cache, rather than having to keep checking if it's initialised
-            cache(0);
+            // Prewarm on the caller thread at the consumer's first lookup row.
+            cache(firstCacheY);
         }
 
         private void cache(int y) {
