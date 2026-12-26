@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preference_strict_manual_focus_metadata">Strict manual focus metadata (Camera2)</string>
+    <string name="preference_strict_manual_focus_metadata_summary">Hide manual focus, focus bracketing and adjustable infinity if the camera does not advertise the focus-distance request key. Fixed-focus cameras retain their existing focus option. Reopen the camera to apply. Off preserves existing compatibility.</string>
+</resources>

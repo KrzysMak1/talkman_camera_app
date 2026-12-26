@@ -58,6 +58,7 @@ public class PreferenceKeys {
     }
 
     public static final String FocusAssistPreferenceKey = "preference_focus_assist";
+    public static final String StrictManualFocusMetadataPreferenceKey = "preference_strict_manual_focus_metadata";
 
     public static String getResolutionPreferenceKey(int cameraId, String cameraIdSPhysical) {
         return "camera_resolution_" + getCameraIDKey(cameraId, cameraIdSPhysical);

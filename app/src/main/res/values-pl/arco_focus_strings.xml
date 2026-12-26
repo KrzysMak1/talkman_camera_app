@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preference_strict_manual_focus_metadata">Ścisłe metadane ręcznej ostrości (Camera2)</string>
+    <string name="preference_strict_manual_focus_metadata_summary">Ukrywa ręczne ustawianie ostrości, bracketing ostrości i ustawianie nieskończoności na ruchomym obiektywie, gdy kamera nie deklaruje klucza żądania odległości ostrości. Aparaty ze stałą ostrością zachowują dotychczasową opcję. Otwórz ponownie aparat, aby zastosować. Wyłączone zachowuje dotychczasową zgodność.</string>
+</resources>

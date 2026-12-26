@@ -13,6 +13,13 @@
         />
 
     <SwitchPreference
+        android:key="preference_strict_manual_focus_metadata"
+        android:title="@string/preference_strict_manual_focus_metadata"
+        android:summary="@string/preference_strict_manual_focus_metadata_summary"
+        android:defaultValue="false"
+        />
+
+    <SwitchPreference
         android:key="preference_pause_preview"
         android:title="@string/preference_pause_preview"
         android:summary="@string/preference_pause_preview_summary"
