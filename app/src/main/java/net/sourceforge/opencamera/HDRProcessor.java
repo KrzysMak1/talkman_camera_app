@@ -2272,7 +2272,7 @@ public class HDRProcessor {
      * @return               Resultant bitmap.
      */
     private Bitmap avgBrightenRGBf(float [] pixels_in_rgbf, int width, int height, int iso, long exposure_time,
-                                  boolean highlightCap, boolean lumaSharpen) {
+                                  boolean highlightCap, boolean lumaSharpen, boolean additiveChroma) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "avgBrightenRGBf");
             Log.d(TAG, "iso: " + iso);
@@ -2335,7 +2335,11 @@ public class HDRProcessor {
             Log.d(TAG, "median_filter_strength: " + median_filter_strength);
 
         Bitmap output_bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        JavaImageFunctionsHDR.AvgBrightenApplyFunction function = new JavaImageFunctionsHDR.AvgBrightenApplyFunction(pixels_in_rgbf, width, height, gain, gamma, low_x, mid_x, max_brightness, median_filter_strength, black_level, lumaSharpen);
+        JavaImageFunctionsHDR.AvgBrightenApplyFunction function = additiveChroma
+                ? new JavaImageFunctionsHDR.AvgBrightenApplyFunction(pixels_in_rgbf, width, height,
+                        gain, gamma, low_x, mid_x, max_brightness, median_filter_strength, black_level, lumaSharpen, additiveChroma)
+                : new JavaImageFunctionsHDR.AvgBrightenApplyFunction(pixels_in_rgbf, width, height,
+                        gain, gamma, low_x, mid_x, max_brightness, median_filter_strength, black_level, lumaSharpen);
         //JavaImageProcessing.applyFunction(function, input_bitmap, output_bitmap, 0, 0, width, height);
         JavaImageProcessing.applyFunction(function, null, output_bitmap, 0, 0, width, height);
         if( MyDebug.LOG )
@@ -2390,7 +2394,13 @@ public class HDRProcessor {
     /** Independent optional scalar sharpening in the existing stock NR finish. */
     Bitmap avgBrighten(AvgData avg_data, int width, int height, int iso, long exposure_time,
                        boolean highlightCap, boolean lumaSharpen) {
+        return avgBrighten(avg_data, width, height, iso, exposure_time, highlightCap, lumaSharpen, false);
+    }
+
+    /** Independent optional additive chroma alignment in the existing stock NR finish. */
+    Bitmap avgBrighten(AvgData avg_data, int width, int height, int iso, long exposure_time,
+                       boolean highlightCap, boolean lumaSharpen, boolean additiveChroma) {
         return avgBrightenRGBf(avg_data.pixels_rgbf_out, width, height, iso, exposure_time,
-                highlightCap, lumaSharpen);
+                highlightCap, lumaSharpen, additiveChroma);
     }
 }
