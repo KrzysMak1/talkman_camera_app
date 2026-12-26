@@ -12,8 +12,19 @@ class QualifyTest(unittest.TestCase):
             subprocess.run(['git','-C',str(path),'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','fixture'],check=True)
             commit=subprocess.check_output(['git','-C',str(path),'rev-parse','HEAD'],text=True).strip()
             tree=subprocess.check_output(['git','-C',str(path),'rev-parse','HEAD^{tree}'],text=True).strip()
-            self.assertEqual(q.verify_checkout(path,commit,tree),(commit,tree))
+            self.assertEqual(q._verify_checkout_identity(path,commit,tree),(commit,tree))
             self.assertEqual((path/'ordinary.txt').read_text(),'ordinary neutral fixture\n')
+    def test_reviewed_source_pins(self):
+        self.assertEqual(q.DEFAULT_SOURCE,"29")
+        self.assertEqual(tuple(q.SOURCE_PINS), ("29","31"))
+        self.assertEqual(q.source_pin("29"),("319fa456826a41c37afc700ee06048d3a3a181f2","f89461efd19d8005dcccfc84a4e8509fcdc3b899"))
+        self.assertEqual(q.source_pin("31"),("db0fd4c1b48dd172741682bf8444e998c58b62c7","bc96bd46be2e6e746dc134d11f4167501390d0fd"))
+        self.assertEqual(q.argument_parser().parse_args(["--repo","/ordinary/project"]).source,"29")
+        self.assertEqual(q.argument_parser().parse_args(["--repo","/ordinary/project","--source","31"]).source,"31")
+        src=pathlib.Path(q.__file__).read_text()
+        self.assertIn("verify_checkout(repo,args.source)",src)
+        self.assertIn("build(repo,tools,args.online,args.source)",src)
+        self.assertIn("verify_checkout(repo,source)",src)
     def test_toolchain_and_command_plan(self):
         self.assertEqual(q.java_major('openjdk version "17.0.13" 2024-10-15'),17)
         self.assertEqual(q.java_major('javac 17.0.13'),17)
@@ -34,13 +45,16 @@ class QualifyTest(unittest.TestCase):
         src=pathlib.Path(q.__file__).read_text()
         self.assertIn('":app:packageRelease",":app:assembleRelease"',src)
         self.assertIn('"signing" in name',src)
-        build=src.split('def build(repo,tools,online=False):',1)[1]
+        build=src.split('def build(repo,tools,online=False,source=DEFAULT_SOURCE):',1)[1]
         first=build.index('require_absent_artifact(apk)')
         dry=build.index('dry_run=subprocess.run')
         second=build.index('require_absent_artifact(apk)',first+1)
         actual=build.index('result=subprocess.run(command,cwd=repo,check=False)')
         created=build.index('if not apk.is_file() or apk.is_symlink():')
         self.assertTrue(first<dry<second<actual<created)
+        verify=[i for i in range(len(build)) if build.startswith("verify_checkout(repo,source)",i)]
+        self.assertEqual(len(verify),3)
+        self.assertTrue(verify[0]<first<dry<verify[1]<second<actual<created<verify[2])
     def test_unsigned_zip_and_badging(self):
         with tempfile.TemporaryDirectory() as temp:
             path=pathlib.Path(temp)/'ordinary.apk'

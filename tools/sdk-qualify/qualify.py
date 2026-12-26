@@ -10,10 +10,19 @@ import re
 import subprocess
 import zipfile
 
-PIN_COMMIT="319fa456826a41c37afc700ee06048d3a3a181f2"
-PIN_TREE="f89461efd19d8005dcccfc84a4e8509fcdc3b899"
+DEFAULT_SOURCE="29"
+# Reviewed immutable source pairs only; these labels are not Git refs.
+SOURCE_PINS={
+    "29":("319fa456826a41c37afc700ee06048d3a3a181f2",
+          "f89461efd19d8005dcccfc84a4e8509fcdc3b899"),
+    "31":("db0fd4c1b48dd172741682bf8444e998c58b62c7",
+          "bc96bd46be2e6e746dc134d11f4167501390d0fd"),
+}
 PIN_CONFIG={
     "app/build.gradle":"e88ead2dc9eac3cc32fef5123bcaec03343d0234",
+    "app/src/main/AndroidManifest.xml":"2a3cc5f7bf123ad79f9ba3093aac48095ead1117",
+    "settings.gradle":"7cfc1a33deee535f197efe5bf004996d438e949e",
+    "gradlew":"9d82f78915133e1c35a6ea51252590fb38efac2f",
     "build.gradle":"2f6dfa9adfe1e1b6808de4360bee18bfe4741a80",
     "gradle.properties":"d7b522bdd9d130ee86993ddadd09e77a4ad585ea",
     "gradle/wrapper/gradle-wrapper.properties":"a7710a58d9a6ee7233c099ff8e19ed65d493420b",
@@ -33,7 +42,12 @@ def _git(repo,*args):
         raise QualificationError("git checkout query failed")
     return result.stdout.strip()
 
-def verify_checkout(repo,commit=PIN_COMMIT,tree=PIN_TREE):
+def source_pin(source):
+    if source not in SOURCE_PINS:
+        raise QualificationError("select a reviewed immutable source pin")
+    return SOURCE_PINS[source]
+
+def _verify_checkout_identity(repo,commit,tree):
     if Path(_git(repo,"rev-parse","--show-toplevel")).resolve()!=repo.resolve():
         raise QualificationError("provide the exact checkout root")
     actual_commit=_git(repo,"rev-parse","HEAD")
@@ -45,13 +59,18 @@ def verify_checkout(repo,commit=PIN_COMMIT,tree=PIN_TREE):
     entries=_git(repo,"ls-files","-v").splitlines()
     if any(line.startswith("S ") or (line and line[0].islower()) for line in entries):
         raise QualificationError("checkout has skipped or assume-unchanged tracked files")
-    if commit==PIN_COMMIT:
-        for rel,expected in PIN_CONFIG.items():
-            if _git(repo,"hash-object","--no-filters",rel)!=expected:
-                raise QualificationError("tracked build config or wrapper differs from pin")
-        # No unreviewed sdk.dir override; use an isolated clean checkout with env SDK.
-        if (repo/"local.properties").exists():
-            raise QualificationError("use a clean checkout without local.properties; set ANDROID_HOME")
+    return actual_commit,actual_tree
+
+def verify_checkout(repo,source=DEFAULT_SOURCE):
+    commit,tree=source_pin(source)
+    actual_commit,actual_tree=_verify_checkout_identity(repo,commit,tree)
+    # These bytes are independently identical at both reviewed pins.
+    for rel,expected in PIN_CONFIG.items():
+        if _git(repo,"hash-object","--no-filters",rel)!=expected:
+            raise QualificationError("tracked build config or wrapper differs from pin")
+    # No unreviewed sdk.dir override; use an isolated clean checkout with env SDK.
+    if (repo/"local.properties").exists() or (repo/"local.properties").is_symlink():
+        raise QualificationError("use a clean checkout without local.properties; set ANDROID_HOME")
     return actual_commit,actual_tree
 
 def java_major(text):
@@ -157,8 +176,9 @@ def require_absent_artifact(path):
     if path.exists() or path.is_symlink():
         raise QualificationError("expected APK already exists; use a fresh checkout, never delete via helper")
 
-def build(repo,tools,online=False):
+def build(repo,tools,online=False,source=DEFAULT_SOURCE):
     # No debug APK packaging, connected tests, signing tasks, or device commands.
+    verify_checkout(repo,source)
     apk=repo/"app/build/outputs/apk/release/app-release-unsigned.apk"
     require_absent_artifact(apk)
     command=gradle_command(repo,offline=not online)
@@ -167,6 +187,7 @@ def build(repo,tools,online=False):
     if dry_run.returncode:
         raise QualificationError("Gradle dry-run failed (SDK/dependency/configuration unqualified)")
     task_count=check_task_plan(dry_run.stdout)
+    verify_checkout(repo,source)
     # A dry-run must not produce the output. Only an absent-to-present
     # artifact transition across the actual successful build qualifies.
     require_absent_artifact(apk)
@@ -187,32 +208,38 @@ def build(repo,tools,online=False):
                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
     if verify.returncode==0:
         raise QualificationError("APK unexpectedly verifies as signed")
-    verify_checkout(repo)
+    verify_checkout(repo,source)
     return {"planned_gradle_tasks":task_count,
             "artifact":"app/build/outputs/apk/release/app-release-unsigned.apk",
             "artifact_info":info,"badging":metadata,
             "release_signing":"unsigned expected; signature does not verify",
             "android_instrumentation":"compiled only; not executed"}
 
-def main(argv=None):
+def argument_parser():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo",required=True,type=Path,help="clean exact #29 checkout root")
+    parser.add_argument("--repo",required=True,type=Path,help="clean exact selected checkout root")
+    parser.add_argument("--source",choices=tuple(SOURCE_PINS),default=DEFAULT_SOURCE,
+                        help="reviewed immutable app source (default: 29)")
     parser.add_argument("--build",action="store_true",help="explicitly run local build tasks")
     parser.add_argument("--online",action="store_true",help="permit Gradle dependency resolution with --build")
+    return parser
+
+def main(argv=None):
+    parser=argument_parser()
     args=parser.parse_args(argv)
     if args.online and not args.build:
         parser.error("--online requires --build")
     try:
         repo=args.repo.resolve()
-        commit,tree=verify_checkout(repo)
+        commit,tree=verify_checkout(repo,args.source)
         tools=verify_toolchain(repo)
-        result={"commit":commit,"tree":tree,"jdk":17,"gradle_wrapper":"8.13","agp":"8.13.2",
+        result={"source_pin":args.source,"commit":commit,"tree":tree,"jdk":17,"gradle_wrapper":"8.13","agp":"8.13.2",
                 "compile_sdk":36,"agp_default_build_tools":"35.0.0",
                 "artifact_inspection_build_tools":"36.0.0",
                 "mode":"build" if args.build else "check-only",
                 "android_instrumentation":"not executed"}
         if args.build:
-            result.update(build(repo,tools,args.online))
+            result.update(build(repo,tools,args.online,args.source))
         print(json.dumps(result,indent=2))
     except (QualificationError,OSError,zipfile.BadZipFile) as exc:
         parser.exit(1,"qualification incomplete: "+str(exc)+"\n")
