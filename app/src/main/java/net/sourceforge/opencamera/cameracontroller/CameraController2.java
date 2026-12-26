@@ -3,6 +3,7 @@ package net.sourceforge.opencamera.cameracontroller;
 import net.sourceforge.opencamera.HDRProcessor;
 import net.sourceforge.opencamera.LumiaWindowsArc;
 import net.sourceforge.opencamera.MyDebug;
+import net.sourceforge.opencamera.PreferenceKeys;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -78,6 +79,12 @@ public class CameraController2 extends CameraController {
     private static final String TAG = "CameraController2";
 
     private final Context context;
+    private final boolean strict_manual_focus_metadata;
+    private boolean focus_distance_request_permitted = true;
+
+    boolean permitsFocusDistanceRequest() {
+        return focus_distance_request_permitted;
+    }
     // Whether activity is paused - although the camera should be released when the app is paused,
     // will be a short period before that happens (especially if closing camera on background thread).
     // Note that this shouldn't block any camera access, as we clearly need to call the camera API to
@@ -1076,6 +1083,8 @@ public class CameraController2 extends CameraController {
 
     /** LENS_FOCUS_DISTANCE for the hyperfocal distance, or null if the camera can't be set to it. */
     public Float lumiaHyperfocalDistance() {
+        if( !permitsFocusDistanceRequest() )
+            return null;
         int[] modes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
         boolean off = false;
         if( modes != null ) {
@@ -1873,6 +1882,10 @@ public class CameraController2 extends CameraController {
         }
 
         this.context = context;
+        // A per-controller snapshot; preferences apply when the camera is reopened.
+        this.strict_manual_focus_metadata = android.preference.PreferenceManager
+                .getDefaultSharedPreferences(context)
+                .getBoolean(PreferenceKeys.StrictManualFocusMetadataPreferenceKey, false);
         this.preview_error_cb = preview_error_cb;
         this.camera_error_cb = camera_error_cb;
 
@@ -1920,6 +1933,13 @@ public class CameraController2 extends CameraController {
                         if( MyDebug.LOG )
                             Log.d(TAG, "try to get camera characteristics");
                         characteristics = manager.getCameraCharacteristics(cameraIdSPhysical != null ? cameraIdSPhysical : cameraIdS);
+                        if( strict_manual_focus_metadata ) {
+                            List<CaptureRequest.Key<?>> request_keys = characteristics.getAvailableCaptureRequestKeys();
+                            focus_distance_request_permitted = ManualFocusRequestPolicy.permitsDistanceRequest(
+                                    true, request_keys != null && request_keys.contains(CaptureRequest.LENS_FOCUS_DISTANCE));
+                            if( !focus_distance_request_permitted )
+                                Log.i(TAG, "Strict manual focus: focus-distance request key not advertised; adjustable focus, including adjustable infinity, unavailable");
+                        }
                         if( MyDebug.LOG )
                             Log.d(TAG, "successfully obtained camera characteristics");
                         // now read cached values
@@ -2392,11 +2412,13 @@ public class CameraController2 extends CameraController {
             }
         }
         if( supported_focus_modes.contains(CaptureRequest.CONTROL_AF_MODE_OFF) ) {
-            output_modes.add("focus_mode_infinity");
-            if( MyDebug.LOG ) {
-                Log.d(TAG, " supports focus_mode_infinity");
+            if( ManualFocusRequestPolicy.offersInfinity(minimum_focus_distance, permitsFocusDistanceRequest()) ) {
+                output_modes.add("focus_mode_infinity");
+                if( MyDebug.LOG ) {
+                    Log.d(TAG, " supports focus_mode_infinity");
+                }
             }
-            if( minimum_focus_distance > 0.0f ) {
+            if( ManualFocusRequestPolicy.offersManualFocus(minimum_focus_distance, permitsFocusDistanceRequest()) ) {
                 output_modes.add("focus_mode_manual2");
                 if( MyDebug.LOG ) {
                     Log.d(TAG, " supports focus_mode_manual2");
@@ -2418,6 +2440,10 @@ public class CameraController2 extends CameraController {
             if( MyDebug.LOG )
                 Log.d(TAG, " supports focus_mode_continuous_video");
         }
+        // An adjustable lens with only AF_OFF and no advertised key may now
+        // have no selectable focus mode; do not make getCameraFeatures index it.
+        if( !permitsFocusDistanceRequest() && output_modes.isEmpty() )
+            return null;
         return output_modes;
     }
 
@@ -4701,6 +4727,8 @@ public class CameraController2 extends CameraController {
 
     @Override
     public void setBurstType(BurstType burst_type) {
+        if( burst_type == BurstType.BURSTTYPE_FOCUS && !permitsFocusDistanceRequest() )
+            return;
         if( MyDebug.LOG )
             Log.d(TAG, "setBurstType: " + burst_type);
         if( camera == null ) {
@@ -5349,6 +5377,11 @@ public class CameraController2 extends CameraController {
 
     @Override
     public void setFocusValue(String focus_value) {
+        if( "focus_mode_manual2".equals(focus_value) && !permitsFocusDistanceRequest() )
+            return;
+        if( "focus_mode_infinity".equals(focus_value) &&
+                !ManualFocusRequestPolicy.offersInfinity(minimum_focus_distance, permitsFocusDistanceRequest()) )
+            return;
         if( MyDebug.LOG )
             Log.d(TAG, "setFocusValue: " + focus_value);
         BLOCK_FOR_EXTENSIONS();
@@ -5440,6 +5473,8 @@ public class CameraController2 extends CameraController {
 
     @Override
     public boolean setFocusDistance(float focus_distance) {
+        if( !permitsFocusDistanceRequest() )
+            return false;
         if( MyDebug.LOG )
             Log.d(TAG, "setFocusDistance: " + focus_distance);
         if( camera_settings.focus_distance == focus_distance ) {

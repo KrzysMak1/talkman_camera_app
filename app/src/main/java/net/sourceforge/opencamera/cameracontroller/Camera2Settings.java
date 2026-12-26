@@ -656,7 +656,7 @@ public class Camera2Settings {
         if( camera_controller.isExtensionSession() ) {
             // don't set for extensions
         }
-        else {
+        else if( camera_controller.permitsFocusDistanceRequest() ) {
             builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, focus_distance);
         }
     }
