@@ -1,0 +1,100 @@
+# Owner-local exact camera app build and source-level SDK verification
+
+This helper qualifies the exact reviewed application source **App #29**:
+
+- Commit `319fa456826a41c37afc700ee06048d3a3a181f2`
+- Tree `f89461efd19d8005dcccfc84a4e8509fcdc3b899`
+- Application ID `org.lineageos.lumiacamera`, manifest versionCode 9674,
+  minSdk 24, compileSdk/targetSdk 36.
+- Existing Gradle Wrapper 8.13, AGP 8.13.2, JDK 17 toolchain (automatic JDK
+  download disabled in existing settings).
+
+Current README requests platform 36/build-tools 36.0.0; the module has no
+`buildToolsVersion` override. The official
+[AGP 8.13 compatibility table](https://developer.android.com/build/releases/agp-8-13-0-release-notes)
+specifies default build-tools 35.0.0. Install both existing SDK packages
+35.0.0 (Gradle default) and 36.0.0 (artifact inspection), plus platform 36,
+using the owner's existing trusted SDK installation. The script checks
+local package metadata and uses 36.0.0 aapt2/apksigner for read-only inspection;
+it does not alter the project's Gradle configuration or claim actual
+resolved tools before a successful build.
+
+## Linux owner procedure
+
+Keep the helper in the newer tools checkout and use a separate clean
+detached checkout of the exact source pin (the helper itself is not part
+of #29). From the repository with that commit available:
+
+```sh
+git worktree add --detach /your/path/talkman-camera-app29 319fa456826a41c37afc700ee06048d3a3a181f2
+export JAVA_HOME=/your/path/jdk17
+export ANDROID_HOME=/your/path/android-sdk
+# Reuse your trusted Gradle dependency cache if already populated.
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app29
+```
+
+The default is **check-only**: exact HEAD/tree, clean worktree, tracked
+build config/wrapper bytes, no skip-worktree/assume-unchanged entries,
+SDK package presence/version, JDK17. It never invokes Gradle, signs or
+installs anything. Use the clean worktree without a local.properties SDK
+override; this helper selects the explicit environment SDK. If
+ANDROID_SDK_ROOT is also set, it must agree.
+
+When ready for a real local compile, explicitly add `--build`:
+
+```sh
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app29 --build
+```
+
+Gradle runs the existing pinned wrapper with no daemon, forced task rerun
+and no build cache. The expected release APK must be absent before the
+dry-run and still absent immediately afterwards; the helper never deletes
+an existing output. Use a fresh checkout if an old APK exists. A dry-run
+task plan must list the required tasks, including actual `:app:packageRelease`,
+and must not include any signing-related task (including any task name
+containing `Signing`), connected/device or debug APK packaging tasks.
+No signing-metadata exception is presumed safe for this exact AGP version.
+If the local AGP task graph cannot compile tests without such tasks, the
+helper stops instead of bypassing or changing signing. The planned tasks:
+
+- `:app:compileDebugJavaWithJavac`
+- `:app:compileDebugAndroidTestJavaWithJavac` (includes the new synthetic
+  Android YuvImage, decode and NR pipeline tests; compile only)
+- `:app:testDebugUnitTest`
+- `:app:assembleRelease` (existing unsigned release configuration)
+
+Dependency resolution uses Gradle offline mode by default. The wrapper
+bootstrap can still fetch its pinned official distribution if not cached;
+do not interpret Gradle offline mode as a network sandbox. To resolve
+missing official dependencies deliberately, add `--online` along with
+`--build`. Use a trusted local Gradle/JDK/SDK environment without custom
+init scripts or signing injection. The helper does not download alternate
+tools, install SDK packages, request credentials or change source.
+
+On successful actual tasks, require a newly created ordinary non-symlink APK
+and verify the expected
+`app/build/outputs/apk/release/app-release-unsigned.apk`: ZIP CRC/entries,
+absence of conventional v1 signature files and APK signing block,
+aapt2 package/version/SDK, signature verification must **not** pass,
+and SHA-256/size. It does not print certificates, read or create user
+keystores, sign, build a debug APK, deploy, invoke adb or run a device test.
+The unsigned APK is **not a deployable signed update**. These checks do
+not independently authenticate dependencies or prove app/ROM execution;
+the owner's existing signing and installation workflow remains separate.
+
+After a successful compile, the previously documented native
+`LumiaYuvStripInstrumentedTest`, `LumiaNrDecodeInstrumentedTest` and
+`LumiaNrPipelineInstrumentedTest` can be executed in the owner's separate
+Android test workflow. They were not compiled or run in the current cloud
+environment (no SDK/Gradle/device).
+
+Host-only neutral qualification fixtures:
+
+```sh
+cd tools/sdk-qualify && python -B -m unittest -v test_qualify
+```
+
+These exercise actual local git source checks against a temporary ordinary
+fixture, JDK version parsing, Gradle command/dry-run planning, and unsigned
+ZIP/badging logic on ordinary synthetic archives. They do not execute
+Gradle, an Android compiler, APK packaging, signer, or any device action.
