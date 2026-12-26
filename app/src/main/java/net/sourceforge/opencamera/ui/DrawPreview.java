@@ -26,6 +26,7 @@ import net.sourceforge.opencamera.R;
 import net.sourceforge.opencamera.cameracontroller.CameraController;
 import net.sourceforge.opencamera.cameracontroller.CameraController2;
 import net.sourceforge.opencamera.cameracontroller.LumiaPreviewExposure;
+import net.sourceforge.opencamera.preview.LumiaHistogramHighCode;
 import net.sourceforge.opencamera.lumiaui.Epx;
 import net.sourceforge.opencamera.preview.Preview;
 
@@ -124,6 +125,7 @@ public class DrawPreview {
     private Bitmap ghost_selected_image_bitmap;
     private int ghost_image_alpha;
     private boolean want_histogram;
+    private Paint highCodePaint;
     private Preview.HistogramType histogram_type;
     private boolean want_zebra_stripes;
     private int zebra_stripes_threshold;
@@ -1880,10 +1882,27 @@ public class DrawPreview {
                     else {
                         p.setColor(Color.argb(192, 255, 255, 255));
                         drawHistogramChannel(canvas, histogram, max);
+                        LumiaHistogramHighCode highCode = preview.getHistogramHighCode(histogram);
+                        if (highCode != null) drawHistogramHighCode(canvas, highCode);
                     }
                 }
             }
         }
+    }
+
+    /** Experimental numeric preview-luminance cue, entirely inside the existing chart. */
+    private void drawHistogramHighCode(Canvas canvas, LumiaHistogramHighCode value) {
+        if (highCodePaint == null) highCodePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final float pad = icon_dest.height() * 0.05f;
+        highCodePaint.setTextSize(icon_dest.height() * 0.22f);
+        float left = icon_dest.left + pad;
+        float baseline = icon_dest.top + pad - highCodePaint.ascent();
+        float right = left + highCodePaint.measureText(value.label) + pad;
+        if (right > icon_dest.right || baseline + highCodePaint.descent() + pad > icon_dest.bottom) return;
+        highCodePaint.setColor(Color.BLACK);
+        canvas.drawRect(icon_dest.left, icon_dest.top, right, baseline + highCodePaint.descent() + pad, highCodePaint);
+        highCodePaint.setColor(value.warning ? Color.rgb(255, 110, 110) : Color.WHITE);
+        canvas.drawText(value.label, left, baseline, highCodePaint);
     }
 
     /** Draws histogram for a single color channel.
