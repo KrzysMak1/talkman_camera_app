@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lumia_manual_seed_unavailable">Manual exposure needs fresh supported preview data. Try again in photo mode.</string>
+</resources>
