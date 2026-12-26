@@ -83,6 +83,7 @@ public class CameraController2 extends CameraController {
     private final Context context;
     private final boolean strict_manual_focus_metadata;
     private final boolean coherentExposureOverlay;
+    private final boolean strictOrdinaryVideoFpsListing;
     private volatile LumiaPreviewExposure coherentPreviewExposure;
     private long lastCoherentPreviewFrame = -1; // background_camera_lock
     private long lastCoherentPreviewSensorNs; // background_camera_lock
@@ -107,6 +108,45 @@ public class CameraController2 extends CameraController {
         LumiaPreviewExposure snapshot = coherentPreviewExposure;
         return snapshot != null && snapshot.fresh(nowNs) ? snapshot : null;
     }
+    /** Optional settings-menu evidence, not a promise of recording throughput. */
+    public boolean isStrictOrdinaryVideoFpsListingEnabled() {
+        return strictOrdinaryVideoFpsListing && "0".equals(cameraIdS) &&
+                cameraIdSPhysical == null && sessionType == SessionType.SESSIONTYPE_NORMAL &&
+                !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                !LumiaWindowsArc.enabled(context);
+    }
+
+    /** At least one existing ordinary recorder size and a real AE range ending
+     * at the explicit menu target must agree with the reported minimum duration. */
+    public boolean supportsAdvertisedOrdinaryVideoRate(int fps, List<CameraController.Size> ordinarySizes) {
+        if (!isStrictOrdinaryVideoFpsListingEnabled() || characteristics == null || ordinarySizes == null)
+            return false;
+        try {
+            Range<Integer>[] ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+            StreamConfigurationMap configs = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            if (ranges == null || configs == null)
+                return false;
+            android.util.Size[] recorderSizes = configs.getOutputSizes(MediaRecorder.class);
+            if (recorderSizes == null)
+                return false;
+            for (CameraController.Size size : ordinarySizes) {
+                for (android.util.Size recorderSize : recorderSizes) {
+                    if (size.width != recorderSize.getWidth() || size.height != recorderSize.getHeight())
+                        continue;
+                    long duration = configs.getOutputMinFrameDuration(MediaRecorder.class, recorderSize);
+                    for (Range<Integer> range : ranges) {
+                        if (LumiaVideoFpsListing.qualifies(fps, range.getLower(), range.getUpper(), duration))
+                            return true;
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // Incomplete recorder metadata cannot qualify an explicit listing.
+            return false;
+        }
+        return false;
+    }
+
     private boolean focus_distance_request_permitted = true;
 
     boolean permitsFocusDistanceRequest() {
@@ -1956,6 +1996,8 @@ public class CameraController2 extends CameraController {
         this.context = context;
         this.coherentExposureOverlay = "talkman".equals(Build.DEVICE) &&
                 LumiaWindowsArc.flag("persist.debug.lumia.coherent_preview_exposure");
+        this.strictOrdinaryVideoFpsListing = "talkman".equals(Build.DEVICE) &&
+                LumiaWindowsArc.flag("persist.debug.lumia.strict_video_fps_listing");
         // A per-controller snapshot; preferences apply when the camera is reopened.
         this.strict_manual_focus_metadata = android.preference.PreferenceManager
                 .getDefaultSharedPreferences(context)

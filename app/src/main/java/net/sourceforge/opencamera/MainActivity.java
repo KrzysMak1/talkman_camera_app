@@ -1,6 +1,7 @@
 package net.sourceforge.opencamera;
 
 import net.sourceforge.opencamera.cameracontroller.CameraController;
+import net.sourceforge.opencamera.cameracontroller.CameraController2;
 import net.sourceforge.opencamera.cameracontroller.CameraControllerManager;
 import net.sourceforge.opencamera.cameracontroller.CameraControllerManager2;
 import net.sourceforge.opencamera.lumiaui.CameraPageOverlay;
@@ -2862,12 +2863,22 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             int [] candidate_fps = {15, 24, 25, 30, 60, 96, 100, 120, 240};
             List<Integer> video_fps = new ArrayList<>();
             List<Boolean> video_fps_high_speed = new ArrayList<>();
+            // Optional ordinary menu qualification only, never changes recording requests.
+            CameraController menuController = preview.getCameraController();
+            CameraController2 strictVideoController = menuController instanceof CameraController2
+                    ? (CameraController2)menuController : null;
+            boolean strictOrdinaryFpsListing = strictVideoController != null &&
+                    !preview.supportsVideoHighSpeed() &&
+                    applicationInterface.getVideoCaptureRateFactor() == 1.0f &&
+                    strictVideoController.isStrictOrdinaryVideoFpsListingEnabled();
             for(int fps : candidate_fps) {
                 if( preview.fpsIsHighSpeed(String.valueOf(fps)) ) {
                     video_fps.add(fps);
                     video_fps_high_speed.add(true);
                 }
                 else if( this.preview.getVideoQualityHander().videoSupportsFrameRate(fps) ) {
+                    if (strictOrdinaryFpsListing && !strictVideoController.supportsAdvertisedOrdinaryVideoRate(fps, video_sizes))
+                        continue;
                     video_fps.add(fps);
                     video_fps_high_speed.add(false);
                 }
