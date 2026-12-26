@@ -1207,8 +1207,11 @@ public class HDRProcessor {
                 if( MyDebug.LOG )
                     Log.d(TAG, "### time after create pixels_rgbf_out: " + (System.currentTimeMillis() - time_s));
             }
-            JavaImageFunctionsHDR.AvgApplyFunction function = new JavaImageFunctionsHDR.AvgApplyFunction(pixels_rgbf_out, bitmap_new, bitmap_orig, width, height, offsets_x[1], offsets_y[1], avg_factor, wiener_C, wiener_C_cutoff, temporalTaper);
-            JavaImageProcessing.applyFunction(function, bitmap_avg, null, 0, 0, width, height);
+            // The first integer seed may read its identical retained original cache;
+            // subsequent floating-point updates and any other input keep the old path.
+            boolean seedFromOriginal = !floating_point && bitmap_avg != null && bitmap_avg == bitmap_orig;
+            JavaImageFunctionsHDR.AvgApplyFunction function = new JavaImageFunctionsHDR.AvgApplyFunction(pixels_rgbf_out, bitmap_new, bitmap_orig, width, height, offsets_x[1], offsets_y[1], avg_factor, wiener_C, wiener_C_cutoff, temporalTaper, seedFromOriginal);
+            JavaImageProcessing.applyFunction(function, seedFromOriginal ? null : bitmap_avg, null, 0, 0, width, height);
             if( MyDebug.LOG )
                 Log.d(TAG, "### time after AvgApplyFunction: " + (System.currentTimeMillis() - time_s));
         }

@@ -63,6 +63,7 @@ public final class RowCacheProbe {
                 for(int dy:new int[]{-limit,0,limit}) {
                     for(boolean mode:new boolean[]{false,true}) run(w,h,2,dy,mode,mode);
                 }
+                run(w,h,-2,-limit,false,false);
                 if(h>=16) run(w,h,1,h/4,false,false);
             }
         }

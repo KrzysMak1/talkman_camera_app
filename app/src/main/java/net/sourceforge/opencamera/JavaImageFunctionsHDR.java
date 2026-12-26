@@ -609,6 +609,7 @@ public class JavaImageFunctionsHDR {
         private final float wiener_C;
         private final float wiener_C_cutoff;
         private final boolean temporalTaper;
+        private final boolean seedFromOriginal;
 
         final int radius = 2; // must be less than the radius we actually read from below
         //final int n_pixels_c = 5; // number of pixels we read from
@@ -627,7 +628,16 @@ public class JavaImageFunctionsHDR {
         AvgApplyFunction(float [] pixels_rgbf, Bitmap bitmap_new, Bitmap bitmap_orig, int width,
                          int height, int offset_x_new, int offset_y_new, float avg_factor,
                          float wiener_C, float wiener_C_cutoff, boolean temporalTaper) {
+            this(pixels_rgbf, bitmap_new, bitmap_orig, width, height, offset_x_new, offset_y_new,
+                    avg_factor, wiener_C, wiener_C_cutoff, temporalTaper, false);
+        }
+
+        AvgApplyFunction(float [] pixels_rgbf, Bitmap bitmap_new, Bitmap bitmap_orig, int width,
+                         int height, int offset_x_new, int offset_y_new, float avg_factor,
+                         float wiener_C, float wiener_C_cutoff, boolean temporalTaper,
+                         boolean seedFromOriginal) {
             this.temporalTaper = temporalTaper;
+            this.seedFromOriginal = seedFromOriginal;
             this.pixels_rgbf = pixels_rgbf;
             this.bitmap_new = bitmap_new;
             this.bitmap_orig = bitmap_orig;
@@ -657,7 +667,9 @@ public class JavaImageFunctionsHDR {
                 int first_y = Math.max(start_y, -offset_y_new);
                 int first_new_y = first_y+offset_y_new;
                 boolean overlap = first_y < stop_y && first_new_y >= 0 && first_new_y < height;
-                int orig_cache_y = overlap ? Math.min(first_y+2, height-1) : 0;
+                // The first-pair seed reads the original even in unaligned rows.
+                int orig_cache_y = seedFromOriginal ? Math.min(start_y+2, height-1) :
+                        overlap ? Math.min(first_y+2, height-1) : 0;
                 int new_cache_y = overlap ? Math.min(first_new_y+2, height-1) : 0;
                 fast_bitmap_new[i] = new JavaImageProcessing.FastAccessBitmap(bitmap_new, new_cache_y);
                 fast_bitmap_orig[i] = new JavaImageProcessing.FastAccessBitmap(bitmap_orig, orig_cache_y);
@@ -677,10 +689,21 @@ public class JavaImageFunctionsHDR {
                     Log.d(TAG, "y = " + y);*/
                 int pixels_rgbf_indx = 3*y*width;
                 if( y+offset_y_new < 0 || y+offset_y_new >= height ) {
-                    if( pixels != null ) {
+                    if( pixels != null || seedFromOriginal ) {
+                        final int [] seed_pixels;
+                        int seed_index;
+                        if( pixels != null ) {
+                            seed_pixels = pixels;
+                            seed_index = c;
+                        }
+                        else {
+                            fast_bitmap_orig[thread_index].getPixel(0, Math.min(y+2, height-1));
+                            seed_pixels = fast_bitmap_orig[thread_index].getCachedPixelsI();
+                            seed_index = (y-fast_bitmap_orig[thread_index].getCacheY())*width+off_x;
+                        }
                         for(int x=off_x;x<off_x+this_width;x++,c++,pixels_rgbf_indx+=3) {
                             // this code is performance critical; note it's faster to avoid calls to Color.red/green/blue()
-                            int color = pixels[c];
+                            int color = seed_pixels[seed_index++];
                             /*this.pixels_rgbf[3*(y*width + x)] = (float)((color >> 16) & 0xFF);
                             this.pixels_rgbf[3*(y*width + x)+1] = (float)((color >> 8) & 0xFF);
                             this.pixels_rgbf[3*(y*width + x)+2] = (float)(color & 0xFF);*/
@@ -689,7 +712,7 @@ public class JavaImageFunctionsHDR {
                             this.pixels_rgbf[pixels_rgbf_indx+2] = (float)(color & 0xFF);
                         }
                     }
-                    // else leave pixels_rgbf unchanged for this row
+                    // else leave the existing floating-point result unchanged for this row
                     continue;
                 }
 
@@ -745,9 +768,10 @@ public class JavaImageFunctionsHDR {
                     float pixel_avg_fg = (float)((color >> 8) & 0xFF);
                     float pixel_avg_fb = (float)(color & 0xFF);*/
                     float pixel_avg_fr, pixel_avg_fg, pixel_avg_fb;
-                    if( pixels != null ) {
-                        // read from integer format
-                        int color = pixels[c++];
+                    if( pixels != null || seedFromOriginal ) {
+                        // The first-pair seed may share its existing original halo cache.
+                        int color = pixels != null ? pixels[c++] :
+                                bitmap_orig_cache_pixels[y_rel_bitmap_orig_cache*width+x];
                         pixel_avg_fr = (float)((color >> 16) & 0xFF);
                         pixel_avg_fg = (float)((color >> 8) & 0xFF);
                         pixel_avg_fb = (float)(color & 0xFF);

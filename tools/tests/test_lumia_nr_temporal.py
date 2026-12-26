@@ -62,7 +62,7 @@ public class Probe {
         self.assertIn('hdrProcessor.updateAvg(avg_data, width, height, new_bitmap, avg_factor, request.iso, request.exposure_time, request.zoom_factor);',image)
         self.assertIn('final boolean temporalTaper;',hdr)
         self.assertIn('return new AvgData(pixels_rgbf_out, bitmap_avg_align, bitmap_avg, temporalTaper);',hdr)
-        self.assertIn('wiener_C, wiener_C_cutoff, temporalTaper)',hdr)
+        self.assertIn('wiener_C, wiener_C_cutoff, temporalTaper, seedFromOriginal)',hdr)
         self.assertIn('this.temporalTaper = temporalTaper;',renderer)
         self.assertIn('if (temporalTaper && L > 0.5f*wiener_C_cutoff)',renderer)
 if __name__=='__main__':unittest.main()
