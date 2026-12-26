@@ -1461,8 +1461,15 @@ public class ImageSaver extends Thread {
                             !request.using_camera_extensions && !request.is_front_facing &&
                             !request.image_capture_intent && request.image_format == Request.ImageFormat.STD &&
                             LumiaWindowsArc.flag("persist.debug.lumia.nr_highlight_cap");
-                    nr_bitmap = hdrProcessor.avgBrighten(avg_data, width, height, request.iso,
-                            request.exposure_time, nrHighlightCap);
+                    final boolean nrLumaSharpen = "talkman".equals(Build.DEVICE) && request.using_camera2 &&
+                            !request.using_camera_extensions && !request.is_front_facing &&
+                            !request.image_capture_intent && request.image_format == Request.ImageFormat.STD &&
+                            LumiaWindowsArc.flag("persist.debug.lumia.nr_luma_sharpen");
+                    nr_bitmap = nrLumaSharpen
+                            ? hdrProcessor.avgBrighten(avg_data, width, height, request.iso,
+                                    request.exposure_time, nrHighlightCap, nrLumaSharpen)
+                            : hdrProcessor.avgBrighten(avg_data, width, height, request.iso,
+                                    request.exposure_time, nrHighlightCap);
                     if( MyDebug.LOG ) {
                         Log.d(TAG, "*** time for brighten: " + (System.currentTimeMillis() - this_time_s));
                     }

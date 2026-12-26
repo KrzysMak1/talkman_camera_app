@@ -984,9 +984,18 @@ public class JavaImageFunctionsHDR {
         private final int width, height;
         private final DROBrightenApplyFunction brighten;
         private final float median_filter_strength, black_level, white_level;
+        private final boolean lumaSharpen;
         private final float [] value_to_gamma_scale_lut = new float[256]; // look up table for performance
 
         AvgBrightenApplyFunction(/*int [] pixels_in,*/ float [] pixels_in_rgbf, int width, int height, float gain, float gamma, float low_x, float mid_x, float max_x, float median_filter_strength, float black_level) {
+            this(pixels_in_rgbf, width, height, gain, gamma, low_x, mid_x, max_x,
+                    median_filter_strength, black_level, false);
+        }
+
+        AvgBrightenApplyFunction(float [] pixels_in_rgbf, int width, int height,
+                                float gain, float gamma, float low_x, float mid_x, float max_x,
+                                float median_filter_strength, float black_level, boolean lumaSharpen) {
+            this.lumaSharpen = lumaSharpen;
             //this.pixels_in = pixels_in;
             this.pixels_in_rgbf = pixels_in_rgbf;
             this.width = width;
@@ -1359,12 +1368,20 @@ public class JavaImageFunctionsHDR {
                             float shift_fr = 1.5f * (fr-blurred_fr);
                             float shift_fg = 1.5f * (fg-blurred_fg);
                             float shift_fb = 1.5f * (fb-blurred_fb);
-                            final float threshold2 = 8*8;
-                            if( shift_fr*shift_fr + shift_fg*shift_fg + shift_fb*shift_fb > threshold2 )
-                            {
-                                fr += shift_fr;
-                                fg += shift_fg;
-                                fb += shift_fb;
+                            if (lumaSharpen) {
+                                float shift = LumiaNrSharpen.equalShift(fr, fg, fb,
+                                        shift_fr, shift_fg, shift_fb);
+                                fr += shift;
+                                fg += shift;
+                                fb += shift;
+                            } else {
+                                final float threshold2 = 8*8;
+                                if( shift_fr*shift_fr + shift_fg*shift_fg + shift_fb*shift_fb > threshold2 )
+                                {
+                                    fr += shift_fr;
+                                    fg += shift_fg;
+                                    fb += shift_fb;
+                                }
                             }
 
                             fr = Math.max(0.0f, Math.min(255.0f, fr));
