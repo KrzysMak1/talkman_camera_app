@@ -1,11 +1,12 @@
 # Owner-local exact camera app build and source-level SDK verification
 
-This helper qualifies four exact reviewed application source pins.
+This helper qualifies five exact reviewed application source pins.
 The default remains **App #29**; select App #31 explicitly to include its
 optional coherent preview ISO/exposure overlay, or App #35 for its integrated
 optional manual exposure seed and ordinary FPS menu qualification, or App #40
 for the integrated high-code cue, tap ROI lifecycle and new neutral Android
-histogram instrumentation source. The labels are fixed choices,
+histogram instrumentation source, or App #42 for the optional owner-only
+read-only tap AF/AE observation test source. The labels are fixed choices,
 not arbitrary branches or Git refs.
 
 | `--source` | Immutable commit | Exact tree |
@@ -14,8 +15,9 @@ not arbitrary branches or Git refs.
 | `31` | `db0fd4c1b48dd172741682bf8444e998c58b62c7` | `bc96bd46be2e6e746dc134d11f4167501390d0fd` |
 | `35` | `ffd88f6a4518d0f88ef60d1af414c45545de53b8` | `87c6141d45154a054eea9c183376d84c2bf3ced1` |
 | `40` | `bc7aa8b9f5311cec2a056cacd5b0ba4e38294554` | `baf1c0711a3be04aa718f2598c16805ef4883300` |
+| `42` | `67fc26d5bd71bef60f54887a1d4a32c07722bb8d` | `f672b76bb277a695079942090822c427bbea6eb3` |
 
-All four reviewed pins have identical manifest, SDK/Gradle configuration and
+All five reviewed pins have identical manifest, SDK/Gradle configuration and
 wrapper bytes:
 - Application ID `org.lineageos.lumiacamera`, manifest versionCode 9674,
   minSdk 24, compileSdk/targetSdk 36.
@@ -74,6 +76,17 @@ Use the separate newer helper as shown; do not edit the source checkout or
 change its previous helper to bypass any check. This does not qualify a
 later aggregate or arbitrary branch.
 
+For App #42 and its optional owner-only tap observer test source, explicitly
+select the exact immutable pin with this newer helper:
+
+```sh
+git worktree add --detach /your/path/talkman-camera-app42 67fc26d5bd71bef60f54887a1d4a32c07722bb8d
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app42 --source 42
+```
+
+The App #42 source checkout retains its earlier helper; use this reviewed
+separate helper rather than editing the source checkout or bypassing any check.
+
 The default is **check-only**: exact HEAD/tree, clean worktree, tracked
 build config/wrapper bytes, no skip-worktree/assume-unchanged entries,
 SDK package presence/version, JDK17. It never invokes Gradle, signs or
@@ -106,6 +119,25 @@ For App #40, keep its explicit selection as well:
 ```sh
 python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app40 --source 40 --build
 ```
+
+For App #42, keep its explicit selection as well:
+
+```sh
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app42 --source 42 --build
+```
+
+On #42 the existing compile-only Android test task includes
+`LumiaTapOwnerObserverInstrumentedTest`. This helper does not package a debug
+or Android test APK, start instrumentation, change a property/preference,
+launch the camera, inject taps, capture or install anything. A successful
+compile-only check is not execution or hardware evidence. The owner-only
+manual observation session remains separate and follows the exact App #42
+[`tools/tap-owner-observer/README.md`](../tap-owner-observer/README.md):
+explicit test selection and argument, manually foregrounded eligible preview,
+one owner tap and a disposable session (the standard runner may finish the
+app/test process). OFF observes the effective app getter, not proof the
+literal property was read. If the owner cannot establish the separate
+qualified test workflow, do not report the observation as passed.
 
 The existing compile-only Android test task includes
 `LumiaHistogramHighCodeInstrumentedTest` on #40; instrumentation execution
@@ -160,7 +192,8 @@ cd tools/sdk-qualify && python -B -m unittest -v test_qualify
 ```
 
 These exercise actual local git source checks against a temporary ordinary
-fixture, explicit immutable pin selection/default and source recheck ordering,
+fixture, explicit immutable pin selection/default, mock-isolated check-only CLI
+routing for every pin, and source recheck ordering,
 JDK version parsing, Gradle command/dry-run planning, and unsigned
 ZIP/badging logic on ordinary synthetic archives. They do not execute
 Gradle, an Android compiler, APK packaging, signer, or any device action.
