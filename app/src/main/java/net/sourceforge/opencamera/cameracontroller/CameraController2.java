@@ -59,6 +59,7 @@ import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 import androidx.annotation.NonNull;
@@ -8272,6 +8273,18 @@ public class CameraController2 extends CameraController {
         }
     }
 
+    /** Best-effort system status, never a local temperature estimate. */
+    private int getNrThermalStatus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
+            return -1;
+        try {
+            PowerManager manager = context.getSystemService(PowerManager.class);
+            return manager != null ? manager.getCurrentThermalStatus() : -1;
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+
     private void takePictureBurst(boolean continuing_fast_burst) {
         if( MyDebug.LOG )
             Log.d(TAG, "takePictureBurst");
@@ -8285,6 +8298,21 @@ public class CameraController2 extends CameraController {
         CaptureRequest last_request = null;
         boolean ok = true;
         ErrorCallback push_take_picture_error_cb = null;
+
+        // A synchronous system service call must precede the capture lock.
+        // Recheck the complete stock NR scope under the existing lock below.
+        final int nrThermalStatus = !continuing_fast_burst &&
+                burst_type == BurstType.BURSTTYPE_NORMAL && burst_for_noise_reduction &&
+                noise_reduction_low_light && "talkman".equals(Build.DEVICE) &&
+                "0".equals(cameraIdS) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                LumiaWindowsArc.flag("persist.debug.lumia.nr_thermal_cap") &&
+                !previewIsVideoMode && !raw_todo && !camera_settings.has_iso &&
+                sessionType == SessionType.SESSIONTYPE_NORMAL &&
+                "flash_off".equals(camera_settings.flash_value) &&
+                !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                !LumiaWindowsArc.enabled(context) ? getNrThermalStatus() : -1;
+        final long nrThermalSampleNs = nrThermalStatus >= 0
+                ? SystemClock.elapsedRealtimeNanos() : 0L;
 
         synchronized( background_camera_lock ) {
             if( !hasCaptureSession() ) {
@@ -8389,6 +8417,24 @@ public class CameraController2 extends CameraController {
                                     !LumiaWindowsArc.enabled(context) ) {
                                 n_burst = nrMotion.capFrames(n_burst, N_IMAGES_NR_DARK,
                                         SystemClock.elapsedRealtimeNanos());
+                            }
+                            // Independent explicit opt-in; never extends a motion-capped burst.
+                            if( nrThermalStatus >= 0 && nrThermalSampleNs > 0 &&
+                                    LumiaNrThermal.fresh(nrThermalSampleNs, SystemClock.elapsedRealtimeNanos()) &&
+                                    noise_reduction_low_light &&
+                                    burst_type == BurstType.BURSTTYPE_NORMAL && !continuing_fast_burst &&
+                                    !previewIsVideoMode && !raw_todo && !camera_settings.has_iso &&
+                                    "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS) &&
+                                    sessionType == SessionType.SESSIONTYPE_NORMAL &&
+                                    "flash_off".equals(camera_settings.flash_value) &&
+                                    !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                                    !LumiaWindowsArc.enabled(context) ) {
+                                final int capped = LumiaNrThermal.capFrames(n_burst,
+                                        N_IMAGES_NR_DARK, nrThermalStatus);
+                                if (capped < n_burst)
+                                    Log.i(TAG, "stock NR thermal status=" + nrThermalStatus +
+                                            " planned frames=" + n_burst + " capped=" + capped);
+                                n_burst = capped;
                             }
                             // Versions previous to 1.51 would switch to manual mode and overexpose in bright scenes; however on more modern devices such as Samsung and
                             // Pixels, this means that we lose the benefit of manufacturer algorithms creating a worse result. So we're better off staying in auto mode.
