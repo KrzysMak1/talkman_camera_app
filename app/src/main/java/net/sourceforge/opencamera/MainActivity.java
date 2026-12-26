@@ -1155,7 +1155,17 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         }
     }
 
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        // Disarm a prior opt-in tap before any view/handler consumes the key.
+        if (preview != null && (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP))
+            preview.observeTapReleaseKey(event.getKeyCode(), event.getAction() == KeyEvent.ACTION_DOWN);
+        return super.dispatchKeyEvent(event);
+    }
+
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        // Also cover direct dispatch to the existing Activity handler.
+        if (preview != null) preview.observeTapReleaseKey(keyCode, true);
         if( MyDebug.LOG )
             Log.d(TAG, "onKeyDown: " + keyCode);
         if( camera_in_background ) {
@@ -1172,6 +1182,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
     }
 
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (preview != null) preview.observeTapReleaseKey(keyCode, false);
         if( MyDebug.LOG )
             Log.d(TAG, "onKeyUp: " + keyCode);
         if( camera_in_background ) {

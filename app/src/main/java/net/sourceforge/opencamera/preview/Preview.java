@@ -82,6 +82,7 @@ import androidx.core.content.ContextCompat;
 import android.util.Log;
 import android.util.Pair;
 import android.view.GestureDetector;
+import android.view.KeyEvent;
 //import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -441,6 +442,34 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
     private final Handler reset_continuous_focus_handler = new Handler();
     private Runnable reset_continuous_focus_runnable;
+    // Opt-in tap ownership only. Hardware/volume and other AF callers never arm it.
+    private final LumiaTapRelease tapReleaseGate = "talkman".equals(Build.DEVICE) &&
+            LumiaWindowsArc.flag("persist.debug.lumia.tap_roi_release") ? new LumiaTapRelease() : null;
+
+    /** Observe app-delivered physical shutter/focus-capable keys before suppression.
+     * This only disarms the optional tap token; no key handling is changed. */
+    public void observeTapReleaseKey(int keyCode, boolean down) {
+        if (tapReleaseGate == null) return;
+        final int mask;
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_FOCUS: mask = 1; break;
+            case KeyEvent.KEYCODE_CAMERA: mask = 1 << 1; break;
+            case KeyEvent.KEYCODE_VOLUME_UP: mask = 1 << 2; break;
+            case KeyEvent.KEYCODE_VOLUME_DOWN: mask = 1 << 3; break;
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS: mask = 1 << 4; break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: mask = 1 << 5; break;
+            case KeyEvent.KEYCODE_MEDIA_STOP: mask = 1 << 6; break;
+            case KeyEvent.KEYCODE_SPACE: mask = 1 << 7; break;
+            case KeyEvent.KEYCODE_NUMPAD_5: mask = 1 << 8; break;
+            default: return;
+        }
+        tapReleaseGate.observeKey(mask, down);
+    }
+
+    private void invalidateTapRelease() {
+        if (tapReleaseGate != null) tapReleaseGate.invalidate();
+    }
+
     private boolean autofocus_in_continuous_mode;
     private boolean focus_set_for_target_distance; // if true, then the focus has been set to manual focus distance for the target (for focus bracketing)
     private long focus_set_for_target_distance_ms; // time when focus_set_for_target_distance last changed
@@ -757,6 +786,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         cancelAutoFocus();
 
         boolean touch_capture = applicationInterface.getTouchCapturePref();
+        CameraController tapReleaseOwner = null;
 
         // don't set focus areas on touch if the user is touching to unpause!
         // similarly if doing single touch to capture (we go straight to taking a photo)
@@ -791,6 +821,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     this.focus_area_time = System.currentTimeMillis();
                     this.focus_camera_x = focus_x;
                     this.focus_camera_y = focus_y;
+                    if (tapReleaseScope(camera_controller)) tapReleaseOwner = camera_controller;
                 }
                 else {
                     if( MyDebug.LOG )
@@ -815,7 +846,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         // don't auto focus on touch if the user is touching to unpause!
         if( !was_paused ) {
             // if clear_focus_areas==true, don't want to reenter autofocus_in_continuous_mode mode
-            tryAutoFocus(false, !clear_focus_areas);
+            tryAutoFocus(false, !clear_focus_areas, tapReleaseOwner);
         }
         return true;
     }
@@ -965,6 +996,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     public void clearFocusAreas() {
+        invalidateTapRelease();
         if( MyDebug.LOG )
             Log.d(TAG, "clearFocusAreas()");
         if( camera_controller == null ) {
@@ -1612,6 +1644,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      */
     public void pausePreview(boolean stop_preview) {
         clearHistogramHighCode();
+        invalidateTapRelease();
         long debug_time = 0;
         if( MyDebug.LOG ) {
             Log.d(TAG, "pausePreview()");
@@ -5135,6 +5168,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
     public void switchVideo(boolean during_startup, boolean change_user_pref) {
         clearHistogramHighCode();
+        invalidateTapRelease();
         if( MyDebug.LOG )
             Log.d(TAG, "switchVideo()");
         if( camera_controller == null && during_startup ) {
@@ -5708,6 +5742,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      * @param continuous_fast_burst If true, then start a continuous fast burst.
      */
     public void takePicturePressed(boolean photo_snapshot, boolean continuous_fast_burst) {
+        invalidateTapRelease();
         final long pressNs = System.nanoTime();
         ++shotGeneration;
         LumiaWindowsArc.mark("press");
@@ -7309,7 +7344,31 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         tryAutoFocus(false, true);
     }
 
+    private boolean tapReleaseScope(CameraController controller) {
+        return tapReleaseGate != null && controller != null && controller == camera_controller &&
+                controller instanceof CameraController2 && controller.getCameraId() == 0 &&
+                applicationInterface.getCameraIdSPhysicalPref() == null && !controller.isCameraExtension() &&
+                !is_video && !app_is_paused && !is_paused && !isPreviewPaused() && isPreviewStarted() &&
+                !applicationInterface.isPreviewInBackground() && !isTakingPhotoOrOnTimer() &&
+                !using_face_detection && has_focus_area && max_num_focus_areas > 0 &&
+                !is_exposure_locked && !is_white_balance_locked &&
+                CameraController.ISO_DEFAULT.equals(applicationInterface.getISOPref()) &&
+                "flash_off".equals(controller.getFlashValue()) &&
+                "focus_mode_continuous_picture".equals(getCurrentFocusValue()) &&
+                applicationInterface.getRawPref() == ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY &&
+                applicationInterface instanceof net.sourceforge.opencamera.MyApplicationInterface &&
+                ((net.sourceforge.opencamera.MyApplicationInterface)applicationInterface).getPhotoMode() ==
+                    net.sourceforge.opencamera.MyApplicationInterface.PhotoMode.Standard &&
+                getContext() instanceof MainActivity && !((MainActivity)getContext()).isWindowsCameraUi() &&
+                !LumiaWindowsArc.enabled(getContext()) && !LumiaWindowsArc.richCaptureActive &&
+                !LumiaWindowsArc.fnfActive;
+    }
+
     private void tryAutoFocus(final boolean startup, final boolean manual) {
+        tryAutoFocus(startup, manual, null);
+    }
+
+    private void tryAutoFocus(final boolean startup, final boolean manual, CameraController tapReleaseOwner) {
         // manual: whether user has requested autofocus (e.g., by touching screen, or volume focus, or hardware focus button)
         // consider whether you want to call requestAutoFocus() instead (which properly cancels any in-progress auto-focus first)
         if( MyDebug.LOG ) {
@@ -7364,12 +7423,16 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     if( MyDebug.LOG )
                         Log.d(TAG, "set_flash_value_after_autofocus is now: " + set_flash_value_after_autofocus);
                 }
+                final LumiaTapRelease.Token tapReleaseToken = manual && !startup &&
+                        tapReleaseOwner == camera_controller && autofocus_in_continuous_mode &&
+                        tapReleaseScope(tapReleaseOwner) && "focus_mode_auto".equals(camera_controller.getFocusValue())
+                        ? tapReleaseGate.arm(tapReleaseOwner) : null;
                 CameraController.AutoFocusCallback autoFocusCallback = new CameraController.AutoFocusCallback() {
                     @Override
                     public void onAutoFocus(boolean success) {
                         if( MyDebug.LOG )
                             Log.d(TAG, "autofocus complete: " + success);
-                        autoFocusCompleted(manual, success, false);
+                        autoFocusCompleted(manual, success, false, tapReleaseToken);
                     }
                 };
 
@@ -7399,6 +7462,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      *  This function removes any pending reset_continuous_focus_runnable.
      */
     private void removePendingContinuousFocusReset() {
+        invalidateTapRelease();
         if( MyDebug.LOG )
             Log.d(TAG, "removePendingContinuousFocusReset");
         if( reset_continuous_focus_runnable != null ) {
@@ -7434,6 +7498,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     private void cancelAutoFocus() {
+        invalidateTapRelease();
         if( MyDebug.LOG )
             Log.d(TAG, "cancelAutoFocus");
         if( camera_controller != null ) {
@@ -7453,6 +7518,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     private void autoFocusCompleted(boolean manual, boolean success, boolean cancelled) {
+        autoFocusCompleted(manual, success, cancelled, null);
+    }
+
+    private void autoFocusCompleted(boolean manual, boolean success, boolean cancelled,
+                                    final LumiaTapRelease.Token tapReleaseToken) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "autoFocusCompleted");
             Log.d(TAG, "    manual? " + manual);
@@ -7480,7 +7550,13 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     public void run() {
                         if( MyDebug.LOG )
                             Log.d(TAG, "reset_continuous_focus_runnable running...");
+                        boolean ownedTap = tapReleaseGate != null &&
+                                reset_continuous_focus_runnable == this &&
+                                tapReleaseGate.consume(tapReleaseToken, camera_controller);
                         reset_continuous_focus_runnable = null;
+                        if (ownedTap && success && !cancelled && tapReleaseScope(camera_controller) &&
+                                autofocus_in_continuous_mode && "focus_mode_auto".equals(camera_controller.getFocusValue()))
+                            clearFocusAreas();
                         continuousFocusReset();
                     }
                 };
