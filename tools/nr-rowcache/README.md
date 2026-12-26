@@ -36,6 +36,27 @@ three-channel float output remain unchanged. Actual read-copy counts
 depend on the image/offset geometry. These are source/model allocation and
 copy counts, not a measured Android heap or latency change.
 
+## Final NR median: reuse adjacent horizontal samples
+
+The final average-brighten filter uses a five-point cross to select a median
+by the existing max-channel luminance and strict comparison network. The
+centre and right samples of one interior x are the next left and centre
+from the same immutable float input row. Keep the same five local RGB/luma
+objects and array, rotate horizontal object references after the first
+interior pixel each row, and initialize only the new right, top and bottom.
+Restart horizontal values at the first interior x of each row/band (including
+partial rectangles), and restore the exact original top/left/centre/right/
+bottom array order before the unmodified sorting network. No input,
+arithmetic, tie order, median strength, spatial/sharpen/gamma stages, worker
+ownership or edge output is changed. No additional buffer or object is
+allocated.
+
+The first interior centre still initializes five samples; subsequent
+interior centres initialize three instead of five. Each avoided
+initialization avoids the repeated RGB fetch and luminance max computation;
+the implementation adds reference assignments/rotations. This is a modeled
+count of sample initializations, **not** measured latency or heap savings.
+
 ## Host equivalence and modeled copy counts
 
 Run on a supported local JDK 17+ with Python 3 in the reviewed source:
@@ -45,12 +66,17 @@ cd tools/nr-rowcache && python -B -m unittest -v test_rowcache
 ```
 
 The tests reverse the exact changed source fragments and check the
-original file blob hashes for both the preceding row-prewarm change and
-the first-pair seed change. They compile the actual JavaImageProcessing
+original file blob hashes for the preceding row-prewarm and first-pair seed
+changes and the final median change. They compile the actual JavaImageProcessing
 worker code and the complete extracted stock AvgApply and AvgBrighten
 render computations for each version, using the same actual existing
 NR scalar helpers. The legacy input/floating-point constructor execution
-and the identity-gated seed execution are compared separately. A neutral in-memory pixel-array Bitmap fixture supports
+and the identity-gated seed execution are compared separately. The median
+test reruns the complete neutral pipeline and direct render fixtures with
+flat/equal-max RGB ties, fractional colours, edges, small images, partial
+rectangles and worker boundaries; it compares complete float/ARGB hashes
+and counts actual extracted setRGB initializations with a host-only counter,
+not present in production. A neutral in-memory pixel-array Bitmap fixture supports
 the ordinary getPixels/setPixels API used by these classes and counts read
 calls and integer elements. No actual Android Bitmap, hardware, JPEG codec,
 APK, image files, personal media or camera is used. It compares first merge

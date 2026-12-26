@@ -126,6 +126,54 @@ SEED_HDR = [
     ),
 ]
 
+MEDIAN_REUSE = [
+    (
+'''            RGBf_luminance [] rgbf_luminances = new RGBf_luminance[5];
+            for(int i=0;i<rgbf_luminances.length;i++) {
+                rgbf_luminances[i] = new RGBf_luminance();
+            }
+            for(int y=off_y,c=0;y<off_y+this_height;y++) {''',
+'''            RGBf_luminance top = new RGBf_luminance();
+            RGBf_luminance left = new RGBf_luminance();
+            RGBf_luminance centre = new RGBf_luminance();
+            RGBf_luminance right = new RGBf_luminance();
+            RGBf_luminance bottom = new RGBf_luminance();
+            RGBf_luminance [] rgbf_luminances = new RGBf_luminance[5];
+            final int first_median_x = Math.max(off_x, 1);
+            for(int y=off_y,c=0;y<off_y+this_height;y++) {''',
+    ),
+    (
+'''                        rgbf_luminances[0].setRGB(pixels_in_rgbf, x, y-1, width);
+                        rgbf_luminances[1].setRGB(pixels_in_rgbf, x-1, y, width);
+                        rgbf_luminances[2].setRGB(fr, fg, fb);
+                        rgbf_luminances[3].setRGB(pixels_in_rgbf, x+1, y, width);
+                        rgbf_luminances[4].setRGB(pixels_in_rgbf, x, y+1, width);''',
+'''                        // The immutable input's previous centre and right sample
+                        // become the next left and centre. Reset at each row.
+                        if( x == first_median_x ) {
+                            left.setRGB(pixels_in_rgbf, x-1, y, width);
+                            centre.setRGB(fr, fg, fb);
+                        }
+                        else {
+                            RGBf_luminance recycled = left;
+                            left = centre;
+                            centre = right;
+                            right = recycled;
+                        }
+                        right.setRGB(pixels_in_rgbf, x+1, y, width);
+                        top.setRGB(pixels_in_rgbf, x, y-1, width);
+                        bottom.setRGB(pixels_in_rgbf, x, y+1, width);
+
+                        // The median network swaps references. Restore its exact
+                        // original top/left/centre/right/bottom order (including ties).
+                        rgbf_luminances[0] = top;
+                        rgbf_luminances[1] = left;
+                        rgbf_luminances[2] = centre;
+                        rgbf_luminances[3] = right;
+                        rgbf_luminances[4] = bottom;''',
+    ),
+]
+
 def undo_seed(text, pairs):
     for old,new in reversed(pairs):
         if text.count(new)!=1: raise AssertionError('seed source fragment differs')
@@ -169,29 +217,38 @@ def extract(renderer):
     return ("package net.sourceforge.opencamera;\nimport android.graphics.Bitmap;\n"
             "public class JavaImageFunctionsHDR {\n"+renderer[start:end]+"}\n")
 
-def execute(processing,renderer,extra_sources,seed=False):
+def execute(processing,renderer,extra_sources,seed=False,median_probe=False):
     with tempfile.TemporaryDirectory() as td:
         tmp=Path(td)
-        probe=(Path(__file__).parent/"RowCacheProbe.java").read_text()
+        probe_name="MedianProbe" if median_probe else "RowCacheProbe"
+        probe=(Path(__file__).parent/(probe_name+".java")).read_text()
+        extracted=extract(renderer)
+        if median_probe:
+            # Host fixture instrumentation only; no counter in production.
+            a="public class JavaImageFunctionsHDR {"
+            b="        void setRGB(float fr, float fg, float fb) {"
+            assert extracted.count(a)==1 and extracted.count(b)==1
+            extracted=extracted.replace(a,a+"\n    static final java.util.concurrent.atomic.AtomicLong medianSampleLoads=new java.util.concurrent.atomic.AtomicLong();")
+            extracted=extracted.replace(b,b+"\n            medianSampleLoads.incrementAndGet();")
         if seed:
             a="merged,next,orig,w,h,dx,dy,1f,2000f,8000f,taper);"
             b="JavaImageProcessing.applyFunction(first,orig,null,0,0,w,h);"
             assert probe.count(a)==1 and probe.count(b)==1
             probe=probe.replace(a,"merged,next,orig,w,h,dx,dy,1f,2000f,8000f,taper,true);")
             probe=probe.replace(b,"JavaImageProcessing.applyFunction(first,null,null,0,0,w,h);")
-        files={"JavaImageProcessing.java":processing,"JavaImageFunctionsHDR.java":extract(renderer),
+        files={"JavaImageProcessing.java":processing,"JavaImageFunctionsHDR.java":extracted,
                "Bitmap.java":BITMAP,"Log.java":LOG,"MyDebug.java":MYDEBUG,
-               "RowCacheProbe.java":probe}
+               probe_name+".java":probe}
         files.update(extra_sources)
         for name,data in files.items(): (tmp/name).write_text(data)
         subprocess.run(["java","--module","jdk.compiler/com.sun.tools.javac.Main","-d",str(tmp),
                         *[str(tmp/name) for name in files]],check=True)
-        return subprocess.check_output(["java","-cp",str(tmp),"net.sourceforge.opencamera.RowCacheProbe"],text=True)
+        return subprocess.check_output(["java","-cp",str(tmp),"net.sourceforge.opencamera."+probe_name],text=True)
 
 class RowCacheTest(unittest.TestCase):
     def test_exact_source_and_full_neutral_pipeline(self):
         processing=(SRC/"JavaImageProcessing.java").read_text()
-        renderer=undo_seed((SRC/"JavaImageFunctionsHDR.java").read_text(),SEED_RENDERER)
+        renderer=undo_seed(undo_seed((SRC/"JavaImageFunctionsHDR.java").read_text(),MEDIAN_REUSE),SEED_RENDERER)
         hdr=undo_seed((SRC/"HDRProcessor.java").read_text(),SEED_HDR)
         self.assertEqual(blob(renderer),"6b16794b16686b29298c5f867210e7f144ebfa7e")
         self.assertEqual(blob(hdr),"44253d8260e486e3a73fd681d99da1eccda51f00")
@@ -233,7 +290,7 @@ class RowCacheTest(unittest.TestCase):
         print(f"four-worker sample calls={a[3]}->{b[3]} int elements={a[4]}->{b[4]}")
     def test_seed_original_cache_full_neutral_pipeline(self):
         processing=(SRC/"JavaImageProcessing.java").read_text()
-        renderer=(SRC/"JavaImageFunctionsHDR.java").read_text()
+        renderer=undo_seed((SRC/"JavaImageFunctionsHDR.java").read_text(),MEDIAN_REUSE)
         hdr=(SRC/"HDRProcessor.java").read_text()
         old_renderer=undo_seed(renderer,SEED_RENDERER)
         old_hdr=undo_seed(hdr,SEED_HDR)
@@ -274,4 +331,34 @@ class RowCacheTest(unittest.TestCase):
         print(f"seed cases={len(old)} calls avoided={total_saved} fixture int elements avoided={total_elements}")
         print(f"modeled first-stage input cache int elements avoided across cases={modeled_input_elements}")
         print(f"four-worker sample calls={a[3]}->{b[3]} int elements={a[4]}->{b[4]}; input cache elements={4*31*64}->0")
+    def test_median_reuse_full_pipeline_and_neutral_ties(self):
+        processing=(SRC/"JavaImageProcessing.java").read_text()
+        renderer=(SRC/"JavaImageFunctionsHDR.java").read_text()
+        old_renderer=undo_seed(renderer,MEDIAN_REUSE)
+        self.assertEqual(blob(old_renderer),"7acf63acf7d2da4d78bda1d11282bcbb26ab4db7")
+        self.assertEqual(blob(processing),"7f4b5a1fd7eb843ab74823fad09ead005cca8226")
+        self.assertEqual(blob((SRC/"HDRProcessor.java").read_text()),"afd4b387244d32bb5fe805df2e84234e5236570d")
+        extra={name:(SRC/name).read_text() for name in
+               ("LumiaNrTemporal.java","LumiaNrSharpen.java","LumiaNrChroma.java")}
+        old=execute(processing,old_renderer,extra,seed=True).splitlines()
+        new=execute(processing,renderer,extra,seed=True).splitlines()
+        self.assertEqual(old,new) # exact complete pipeline hashes AND modeled getPixels counts
+        baseline=execute(processing,old_renderer,extra,median_probe=True).splitlines()
+        candidate=execute(processing,renderer,extra,median_probe=True).splitlines()
+        self.assertEqual(len(baseline),len(candidate))
+        total_old=0; total_new=0
+        for a,b in zip(baseline,candidate):
+            x=a.split(";"); y=b.split(";")
+            self.assertEqual(x[:2],y[:2]) # exact immutable input + rendered ARGB hash
+            self.assertEqual(x[3:],y[3:])
+            self.assertEqual(int(x[2]),int(x[3]))
+            self.assertEqual(int(y[2]),int(y[4]))
+            total_old+=int(x[2]); total_new+=int(y[2])
+        self.assertGreater(total_old,total_new)
+        a=baseline[-1].split(";"); b=candidate[-1].split(";")
+        self.assertEqual(a[0],"403,33,1,1.0,false,false")
+        self.assertEqual(int(a[2]),5*401*31)
+        self.assertEqual(int(b[2]),(5+3*400)*31)
+        print(f"median complete pipeline cases={len(old)} neutral render cases={len(baseline)}")
+        print(f"median fixture setRGB calls={total_old}->{total_new} sample={a[2]}->{b[2]}")
 if __name__=="__main__":unittest.main()

@@ -1075,10 +1075,13 @@ public class JavaImageFunctionsHDR {
         @Override
         public void apply(JavaImageProcessing.CachedBitmap output, int thread_index, int off_x, int off_y, int this_width, int this_height) {
             int [] pixels_out = output.getCachedPixelsI();
+            RGBf_luminance top = new RGBf_luminance();
+            RGBf_luminance left = new RGBf_luminance();
+            RGBf_luminance centre = new RGBf_luminance();
+            RGBf_luminance right = new RGBf_luminance();
+            RGBf_luminance bottom = new RGBf_luminance();
             RGBf_luminance [] rgbf_luminances = new RGBf_luminance[5];
-            for(int i=0;i<rgbf_luminances.length;i++) {
-                rgbf_luminances[i] = new RGBf_luminance();
-            }
+            final int first_median_x = Math.max(off_x, 1);
             for(int y=off_y,c=0;y<off_y+this_height;y++) {
                 //int indx = y*width+off_x;
                 int indx = (y*width+off_x)*3;
@@ -1118,11 +1121,29 @@ public class JavaImageFunctionsHDR {
                         rgbf_luminances[3].setRGB101010(color3);
                         rgbf_luminances[4].setRGB101010(color4);*/
 
-                        rgbf_luminances[0].setRGB(pixels_in_rgbf, x, y-1, width);
-                        rgbf_luminances[1].setRGB(pixels_in_rgbf, x-1, y, width);
-                        rgbf_luminances[2].setRGB(fr, fg, fb);
-                        rgbf_luminances[3].setRGB(pixels_in_rgbf, x+1, y, width);
-                        rgbf_luminances[4].setRGB(pixels_in_rgbf, x, y+1, width);
+                        // The immutable input's previous centre and right sample
+                        // become the next left and centre. Reset at each row.
+                        if( x == first_median_x ) {
+                            left.setRGB(pixels_in_rgbf, x-1, y, width);
+                            centre.setRGB(fr, fg, fb);
+                        }
+                        else {
+                            RGBf_luminance recycled = left;
+                            left = centre;
+                            centre = right;
+                            right = recycled;
+                        }
+                        right.setRGB(pixels_in_rgbf, x+1, y, width);
+                        top.setRGB(pixels_in_rgbf, x, y-1, width);
+                        bottom.setRGB(pixels_in_rgbf, x, y+1, width);
+
+                        // The median network swaps references. Restore its exact
+                        // original top/left/centre/right/bottom order (including ties).
+                        rgbf_luminances[0] = top;
+                        rgbf_luminances[1] = left;
+                        rgbf_luminances[2] = centre;
+                        rgbf_luminances[3] = right;
+                        rgbf_luminances[4] = bottom;
 
                         // if changing this code, see if the test code in UnitTest.findMedian() should be updated
 
