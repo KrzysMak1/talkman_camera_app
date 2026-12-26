@@ -305,6 +305,34 @@ public class CameraController2 extends CameraController {
     private boolean raw_todo; // whether we are still waiting for RAW images
     private boolean done_all_captures; // whether we've received the capture for the image (or all images if a burst)
     //private CaptureRequest pending_request_when_ready;
+    // Optional bounded trace. Access under background_camera_lock, except the image
+    // listener's volatile generation snapshot before Image.close().
+    private volatile LumiaNrExposureTrace lumiaNrExposureTrace;
+    private static final class LumiaNrExposureTrace {
+        final CameraCaptureSession session;
+        final ImageReader reader;
+        final CaptureRequest request, lastRequest;
+        int sequence = -1; // assigned only after successful captureBurst, under lock
+        final LumiaNrExposure pairs;
+        LumiaNrExposureTrace(CameraCaptureSession session, ImageReader reader,
+                             CaptureRequest request, CaptureRequest lastRequest,
+                             int expected) {
+            this.session = session;
+            this.reader = reader;
+            this.request = request;
+            this.lastRequest = lastRequest;
+            this.pairs = new LumiaNrExposure(expected);
+        }
+    }
+
+    private void logNrExposure(LumiaNrExposureTrace trace) {
+        final String report = trace.pairs.summary();
+        if (report != null) {
+            Log.i(TAG, "stock NR applied exposure " + report);
+            lumiaNrExposureTrace = null;
+        }
+    }
+
     private int n_burst; // number of expected (remaining) burst JPEG images in this capture
     private int n_burst_taken; // number of burst JPEG images taken so far in this capture
     private int n_burst_total; // total number of expected burst images in this capture (if known) (same for JPEG and RAW)
@@ -759,6 +787,9 @@ public class CameraController2 extends CameraController {
             }
             if( MyDebug.LOG )
                 Log.d(TAG, "image timestamp: " + image.getTimestamp());
+            final LumiaNrExposureTrace nrTrace = lumiaNrExposureTrace;
+            final long nrImageNs = nrTrace != null && nrTrace.reader == reader
+                    ? image.getTimestamp() : 0L;
             ByteBuffer buffer = image.getPlanes()[0].getBuffer();
             byte [] bytes = new byte[buffer.remaining()];
             if( MyDebug.LOG )
@@ -772,6 +803,13 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "n_burst_taken is now: " + n_burst_taken);
                     Log.d(TAG, "n_burst: " + n_burst);
                     Log.d(TAG, "burst_single_request: " + burst_single_request);
+                }
+                // Stock NR uses one onPictureTaken callback per JPEG, not
+                // the bracketing path's single onBurstPictureTaken callback.
+                if (!burst_single_request && nrTrace != null && nrTrace == lumiaNrExposureTrace &&
+                        nrTrace.reader == reader && nrTrace.session == captureSession) {
+                    if (nrTrace.pairs.image(nrImageNs)) logNrExposure(nrTrace);
+                    else lumiaNrExposureTrace = null;
                 }
                 if( burst_single_request ) {
                     pending_burst_images.add(bytes);
@@ -2206,6 +2244,7 @@ public class CameraController2 extends CameraController {
      */
     private void closeCaptureSession() {
         synchronized( background_camera_lock ) {
+            lumiaNrExposureTrace = null;
             if( captureSession != null ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "close capture session");
@@ -4962,6 +5001,7 @@ public class CameraController2 extends CameraController {
     }
     
     private void clearPending() {
+        lumiaNrExposureTrace = null;
         if( MyDebug.LOG )
             Log.d(TAG, "clearPending");
         pending_burst_images.clear();
@@ -8267,7 +8307,32 @@ public class CameraController2 extends CameraController {
             if( MyDebug.LOG )
                 Log.d(TAG, "captureBurst");
             net.sourceforge.opencamera.LumiaLivingImage.markShutter();
-            int sequenceId = captureSession.captureBurst(requests, previewCaptureCallback, handler);
+            // Install before submission so an image callback may snapshot the
+            // generation even before captureBurst returns; result matching waits
+            // for the capture lock and the returned sequence id.
+            LumiaNrExposureTrace newNrTrace = null;
+            if (Thread.holdsLock(background_camera_lock) && burst_for_noise_reduction &&
+                    burst_type == BurstType.BURSTTYPE_NORMAL && !burst_single_request &&
+                    n_burst_taken == 0 && n_burst_total == n_burst &&
+                    n_burst >= 2 && n_burst <= 15 && !previewIsVideoMode && !raw_todo &&
+                    !camera_settings.has_iso && "talkman".equals(Build.DEVICE) &&
+                    "0".equals(cameraIdS) && sessionType == SessionType.SESSIONTYPE_NORMAL &&
+                    "flash_off".equals(camera_settings.flash_value) &&
+                    !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                    LumiaWindowsArc.flag("persist.debug.lumia.nr_exposure_trace") &&
+                    !LumiaWindowsArc.enabled(context)) {
+                newNrTrace = new LumiaNrExposureTrace(captureSession, imageReader,
+                        request, last_request, n_burst);
+                lumiaNrExposureTrace = newNrTrace;
+            }
+            int sequenceId;
+            try {
+                sequenceId = captureSession.captureBurst(requests, previewCaptureCallback, handler);
+                if (newNrTrace != null) newNrTrace.sequence = sequenceId;
+            } finally {
+                if (newNrTrace != null && newNrTrace.sequence < 0 &&
+                        lumiaNrExposureTrace == newNrTrace) lumiaNrExposureTrace = null;
+            }
             if( MyDebug.LOG )
                 Log.d(TAG, "sequenceId: " + sequenceId);
         }
@@ -9415,6 +9480,13 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureFailed(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull CaptureFailure failure) {
+            if (lumiaNrExposureTrace != null) {
+                synchronized (background_camera_lock) {
+                    LumiaNrExposureTrace trace = lumiaNrExposureTrace;
+                    if (trace != null && trace.session == session && trace.sequence == failure.getSequenceId())
+                        lumiaNrExposureTrace = null;
+                }
+            }
             if (lumiaFlashTrace && request == lumiaPrecaptureStart) {
                 Log.w(TAG, "LUMIA_FLASH_START_FAILED frame=" + failure.getFrameNumber()
                         + " reason=" + failure.getReason() + " seq=" + failure.getSequenceId());
@@ -9430,6 +9502,13 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureSequenceAborted(@NonNull CameraCaptureSession session, int sequenceId) {
+            if (lumiaNrExposureTrace != null) {
+                synchronized (background_camera_lock) {
+                    LumiaNrExposureTrace trace = lumiaNrExposureTrace;
+                    if (trace != null && trace.session == session && trace.sequence == sequenceId)
+                        lumiaNrExposureTrace = null;
+                }
+            }
             if( MyDebug.LOG ) {
                 Log.d(TAG, "onCaptureSequenceAborted");
                 Log.d(TAG, "sequenceId: " + sequenceId);
@@ -9496,6 +9575,22 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "frameNumber: " + result.getFrameNumber());
                     Log.d(TAG, "exposure time: " + request.get(CaptureRequest.SENSOR_EXPOSURE_TIME));
                     Log.d(TAG, "frame duration: " + request.get(CaptureRequest.SENSOR_FRAME_DURATION));
+                }
+            }
+            if (lumiaNrExposureTrace != null) {
+                synchronized (background_camera_lock) {
+                    LumiaNrExposureTrace trace = lumiaNrExposureTrace;
+                    if (trace != null && trace.session == session && trace.session == captureSession &&
+                            trace.sequence >= 0 && result.getSequenceId() == trace.sequence &&
+                            (request == trace.request || request == trace.lastRequest)) {
+                        Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
+                        Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+                        Long exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+                        if (trace.pairs.result(timestamp != null ? timestamp : 0L,
+                                iso != null ? iso : 0, exposureNs != null ? exposureNs : 0L))
+                            logNrExposure(trace);
+                        else lumiaNrExposureTrace = null;
+                    }
                 }
             }
             process(request, result);
