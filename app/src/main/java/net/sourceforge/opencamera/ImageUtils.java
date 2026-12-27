@@ -59,9 +59,13 @@ public class ImageUtils {
         Bitmap bitmap;
         final BitmapFactory.Options options;
         final byte [] jpeg;
-        LoadBitmapThread(BitmapFactory.Options options, byte [] jpeg) {
+        LoadBitmapThread(boolean mutable, int inSampleSize, byte [] jpeg) {
             super("LoadBitmapThread");
-            this.options = options;
+            // BitmapFactory sets output fields on Options during each decode.
+            // Keep that mutable state private to this worker.
+            this.options = new BitmapFactory.Options();
+            this.options.inMutable = mutable;
+            setBitmapOptionsSampleSize(options, inSampleSize);
             this.jpeg = jpeg;
         }
 
@@ -77,15 +81,9 @@ public class ImageUtils {
             Log.d(TAG, "loadBitmaps");
             Log.d(TAG, "mutable_id: " + mutable_id);
         }
-        BitmapFactory.Options mutable_options = new BitmapFactory.Options();
-        mutable_options.inMutable = true; // bitmap that needs to be writable
-        setBitmapOptionsSampleSize(mutable_options, inSampleSize);
-        BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inMutable = false; // later bitmaps don't need to be writable
-        setBitmapOptionsSampleSize(options, inSampleSize);
         LoadBitmapThread [] threads = new LoadBitmapThread[jpeg_images.size()];
         for(int i=0;i<jpeg_images.size();i++) {
-            threads[i] = new LoadBitmapThread( (i==mutable_id || mutable_id==-2) ? mutable_options : options, jpeg_images.get(i) );
+            threads[i] = new LoadBitmapThread((i==mutable_id || mutable_id==-2), inSampleSize, jpeg_images.get(i));
         }
         // start threads
         if( MyDebug.LOG )

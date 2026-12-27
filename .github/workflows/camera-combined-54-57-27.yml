@@ -1,0 +1,163 @@
+name: Camera combined 54–57 SDK qualification
+"on":
+  push:
+    branches:
+      - dot/qa/camera-combined-54-57-27
+permissions:
+  contents: read
+jobs:
+  sdk:
+    if: github.repository == 'KrzysMak1/talkman_camera_app' && github.ref == 'refs/heads/dot/qa/camera-combined-54-57-27'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact pushed revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # official v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the QA branch contains only the reviewed candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD~1)" = 6b74e1c674360040883cdc39227d837cf5c4c305
+          test "$(git rev-parse HEAD~1^{tree})" = 047fdd9ec26358fb9a310d96468d69609a3541a4
+          expected="$(cat <<'PATHS' | LC_ALL=C sort
+          .github/workflows/camera-combined-54-57-27.yml
+          app/src/androidTest/java/net/sourceforge/opencamera/LumiaArcCubicInstrumentedTest.java
+          app/src/androidTest/java/net/sourceforge/opencamera/LumiaArcVerticalCropInstrumentedTest.java
+          app/src/androidTest/java/net/sourceforge/opencamera/LumiaNrDecodeInstrumentedTest.java
+          app/src/main/java/net/sourceforge/opencamera/ImageSaver.java
+          app/src/main/java/net/sourceforge/opencamera/ImageUtils.java
+          app/src/main/java/net/sourceforge/opencamera/LumiaArcCubicScale.java
+          app/src/main/java/net/sourceforge/opencamera/LumiaArcSourceCompanion.java
+          app/src/main/java/net/sourceforge/opencamera/LumiaArcVerticalCrop.java
+          app/src/main/java/net/sourceforge/opencamera/LumiaWindowsArc.java
+          tools/tests/lumia-arc-cubic-scale.md
+          tools/tests/lumia-arc-source-companion.md
+          tools/tests/lumia-arc-vertical-pack.md
+          tools/tests/test_lumia_arc_cubic_scale.py
+          tools/tests/test_lumia_arc_scaled_buffer.py
+          tools/tests/test_lumia_arc_source_companion.py
+          tools/tests/test_lumia_arc_vertical_pack.py
+          tools/tests/test_lumia_decode_options.py
+          tools/tests/test_lumia_nr_batch_contract.py
+          PATHS
+          )"
+          test "$(git diff --name-only HEAD~1 HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git hash-object app/src/androidTest/java/net/sourceforge/opencamera/LumiaArcCubicInstrumentedTest.java)" = 917a3b0216d81e31cc50a3668ff11e88f1a45edf
+          test "$(git hash-object app/src/androidTest/java/net/sourceforge/opencamera/LumiaArcVerticalCropInstrumentedTest.java)" = 4c6f52648cfcd4e86c73cf6ea004d5c99ce01c47
+          test "$(git hash-object app/src/androidTest/java/net/sourceforge/opencamera/LumiaNrDecodeInstrumentedTest.java)" = da8614082cbd92ae4b0ebbc43403b5f6880842c4
+          test "$(git hash-object app/src/main/java/net/sourceforge/opencamera/ImageSaver.java)" = 5deadd94b61e98b96cc98cdddb6f5e037154f785
+          test "$(git hash-object app/src/main/java/net/sourceforge/opencamera/ImageUtils.java)" = d5cad876b3aa9c93da7339a9b666b254b68fdc21
+          test "$(git hash-object app/src/main/java/net/sourceforge/opencamera/LumiaArcCubicScale.java)" = 14de88442181d9a6f2bbc5900f958be8948efddd
+          test "$(git hash-object app/src/main/java/net/sourceforge/opencamera/LumiaArcSourceCompanion.java)" = 96a6f1109a36b03ad48a3274a94c8edfcff410df
+          test "$(git hash-object app/src/main/java/net/sourceforge/opencamera/LumiaArcVerticalCrop.java)" = defb5f38619d2c70c42d6ecadabccc5268ee63e9
+          test "$(git hash-object app/src/main/java/net/sourceforge/opencamera/LumiaWindowsArc.java)" = b61fd2edb4280df6067b1a55031e2e5d9817ed32
+          test "$(git hash-object tools/tests/lumia-arc-cubic-scale.md)" = fd5bd64edc9f44a5ef715f2f51c909356629043a
+          test "$(git hash-object tools/tests/lumia-arc-source-companion.md)" = da79982f651ca31c9521d6c2557ef18aadabdf04
+          test "$(git hash-object tools/tests/lumia-arc-vertical-pack.md)" = bb929d4b61686489d8e965c36e462dba0ad611e2
+          test "$(git hash-object tools/tests/test_lumia_arc_cubic_scale.py)" = 246e193c35e89902201012638d24329d00febd2f
+          test "$(git hash-object tools/tests/test_lumia_arc_scaled_buffer.py)" = bc8554226f1d0199074a892bb0fae9d33ecf794f
+          test "$(git hash-object tools/tests/test_lumia_arc_source_companion.py)" = f1e53a0bd5040eaacf24b1a0bd97c6833046bf89
+          test "$(git hash-object tools/tests/test_lumia_arc_vertical_pack.py)" = 478b9500a38bb91667cc636b3d6d7e6b7d2d58a7
+          test "$(git hash-object tools/tests/test_lumia_decode_options.py)" = a5937b609385040eb83e715a76a11ffc4da1d584
+          test "$(git hash-object tools/tests/test_lumia_nr_batch_contract.py)" = 96cb4d48ffbba09959c58115472c19d731682d0d
+          test "$(git hash-object app/build.gradle)" = e88ead2dc9eac3cc32fef5123bcaec03343d0234
+          test "$(git hash-object build.gradle)" = 2f6dfa9adfe1e1b6808de4360bee18bfe4741a80
+          test "$(git hash-object gradle/wrapper/gradle-wrapper.properties)" = a7710a58d9a6ee7233c099ff8e19ed65d493420b
+          grep -Fx 'distributionUrl=https\://services.gradle.org/distributions/gradle-8.13-bin.zip' gradle/wrapper/gradle-wrapper.properties
+          test -z "$(git status --porcelain --untracked-files=no)"
+          git rev-parse HEAD HEAD^{tree}
+      - name: Build unsigned release and run local unit tests using public SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          javac -version
+          test "$(javac -version 2>&1 | cut -d. -f1)" = 'javac 17'
+          test -f "$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
+          test -x "$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt2"
+          test -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          grep '^Pkg.Revision=' "$ANDROID_SDK_ROOT/platforms/android-36/source.properties"
+          # Same distribution as the pinned project wrapper, independently verified.
+          zip="$RUNNER_TEMP/gradle-8.13-bin.zip"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            'https://services.gradle.org/distributions/gradle-8.13-bin.zip' --output "$zip"
+          printf '%s  %s\n' 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78 "$zip" | sha256sum --check --strict
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-user-home"
+          gradle="$RUNNER_TEMP/gradle-8.13/bin/gradle"
+          "$gradle" --version
+          # Verify the actual project has the compile-only instrumentation task,
+          # and do not run it if packaging/signing/device actions are in its graph.
+          task_graph="$RUNNER_TEMP/combined-instrumentation-task-graph.txt"
+          "$gradle" --no-daemon --no-build-cache --console=plain --dry-run \
+            :app:compileDebugAndroidTestJavaWithJavac > "$task_graph"
+          grep -Fx ':app:compileDebugAndroidTestJavaWithJavac SKIPPED' "$task_graph"
+          if grep -Ei '^(:[^: ]+)*:(validateSigning[A-Za-z]*|write[A-Za-z]*Signing[A-Za-z]*|sign[A-Za-z]*|package(Debug|Release)(AndroidTest)?|assemble(Debug|Release)(AndroidTest)?|install[A-Za-z]*|connected[A-Za-z]*|device[A-Za-z]*|bundle(Debug|Release)(AndroidTest)?) SKIPPED$' "$task_graph"; then
+            echo 'Unexpected packaging/signing/device task in instrumentation compile graph' >&2
+            exit 1
+          fi
+          "$gradle" --no-daemon --no-build-cache --console=plain :app:assembleRelease :app:testDebugUnitTest :app:compileDebugAndroidTestJavaWithJavac
+          test -n "$(find app/build/intermediates/javac -type f -path '*debugAndroidTest*' -name LumiaNrDecodeInstrumentedTest.class -print -quit)"
+          test -n "$(find app/build/intermediates/javac -type f -path '*debugAndroidTest*' -name LumiaArcVerticalCropInstrumentedTest.class -print -quit)"
+          test -n "$(find app/build/intermediates/javac -type f -path '*debugAndroidTest*' -name LumiaArcCubicInstrumentedTest.class -print -quit)"
+          python3 -B tools/tests/test_lumia_arc_source_companion.py \
+            CompanionTest.test_actual_scope_and_order CompanionTest.test_clean_comparison_ordinary
+          python3 -B tools/tests/test_lumia_arc_vertical_pack.py
+          python3 -B tools/tests/test_lumia_decode_options.py
+          python3 -B tools/tests/test_lumia_arc_scaled_buffer.py
+          python3 -B tools/tests/test_lumia_arc_cubic_scale.py
+          python3 -B tools/tests/test_lumia_nr_batch_contract.py
+          # Only the existing ordinary neutral host JPEG test needs Pillow.
+          test "$(uname -m)" = x86_64
+          python3.12 -c 'import sys; assert sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 12)'
+          host_venv="$RUNNER_TEMP/nr-batch-host-venv"
+          host_requirements="$RUNNER_TEMP/nr-batch-host-requirements.txt"
+          python3.12 -m venv "$host_venv"
+          # Official PyPI CPython 3.12 manylinux 2.27/2.28 x86-64 wheel, Pillow 13.0.0.
+          printf '%s\n' 'Pillow==13.0.0 --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca' > "$host_requirements"
+          "$host_venv/bin/python" -m pip --isolated --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --no-cache-dir --no-deps \
+            --only-binary=:all: --require-hashes -r "$host_requirements"
+          "$host_venv/bin/python" -c 'import PIL; assert PIL.__version__ == "13.0.0"'
+          "$host_venv/bin/python" -B tools/tests/test_lumia_nr_decode.py
+
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path('app/src/main/java/net/sourceforge/opencamera')
+          s=(root/'LumiaWindowsArc.java').read_text()
+          h=(root/'LumiaArcVerticalCrop.java').read_text()
+          m=s[s.index('private static byte[] softwareJpeg('):s.index('/** E8 protocol v8')]
+          assert 'offset<=Long.MAX_VALUE-(pixels+pixels/2)' in h
+          assert m.index('LumiaArcVerticalCrop.eligible')<m.index('long fullBytes = (long)width * height * 3 / 2;')<m.index('Os.fstat(out).st_size < offset + fullBytes')<m.index('LumiaArcVerticalCrop.read')
+          assert m.index('throw new IllegalStateException("short NV12")')<m.index('LumiaArcVerticalCrop.read')
+          assert 5344*3744*3//2==30011904
+          print('Complete source extent guard and checked long geometry PASS')
+          PY
+          test -z "$(git status --porcelain --untracked-files=no)"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          unzip -tq "$apk"
+          if "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify "$apk"; then
+            echo 'Unexpected signature: this QA build must not be signed' >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          reports=glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')
+          assert reports, 'No unit test reports'
+          totals={k:0 for k in ('tests','failures','errors','skipped')}
+          for p in reports:
+              root=ET.parse(p).getroot()
+              for k in totals: totals[k]+=int(root.attrib.get(k,0))
+          assert totals['tests']-totals['skipped']>0
+          assert totals['failures']==totals['errors']==0
+          print('Unit test counts:',totals)
+          PY
+          echo 'Unsigned SDK build, unit tests, focused host proofs and instrumentation Java compile completed; instrumentation not executed (no publication)'
