@@ -15,21 +15,25 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # official v7.0.1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify the QA branch contains only the reviewed candidate
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 6b74e1c674360040883cdc39227d837cf5c4c305
+          test "$(git rev-parse HEAD~1)" = f5b2046f4166830b50f592ee832b02ddd8e6b3fa
+          test "$(git rev-parse HEAD~2)" = 6b74e1c674360040883cdc39227d837cf5c4c305
+          test "$(git rev-parse HEAD~1^{tree})" = f24f4d017795d792fe1bb9f474673ba48b6fbe2e
+          test "$(git rev-parse HEAD~2^{tree})" = 047fdd9ec26358fb9a310d96468d69609a3541a4
+          test "$(git diff --name-only HEAD~1 HEAD)" = .github/workflows/camera-nr-batch-27.yml
           expected="$(cat <<'PATHS' | LC_ALL=C sort
           .github/workflows/camera-nr-batch-27.yml
           app/src/main/java/net/sourceforge/opencamera/ImageSaver.java
           tools/tests/test_lumia_nr_batch_contract.py
           PATHS
           )"
-          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git diff --name-only HEAD~2 HEAD | LC_ALL=C sort)" = "$expected"
           test "$(git hash-object app/src/main/java/net/sourceforge/opencamera/ImageSaver.java)" = 1ad2575ed4a70bf9837864b38f46fe021b5e39f6
           test "$(git hash-object tools/tests/test_lumia_nr_batch_contract.py)" = 96cb4d48ffbba09959c58115472c19d731682d0d
           test "$(git hash-object app/build.gradle)" = e88ead2dc9eac3cc32fef5123bcaec03343d0234
@@ -73,7 +77,19 @@ jobs:
           "$gradle" --no-daemon --no-build-cache --console=plain :app:assembleRelease :app:testDebugUnitTest :app:compileDebugAndroidTestJavaWithJavac
           test -n "$(find app/build/intermediates/javac -type f -path '*debugAndroidTest*' -name LumiaNrDecodeInstrumentedTest.class -print -quit)"
           python3 -B tools/tests/test_lumia_nr_batch_contract.py
-          python3 -B tools/tests/test_lumia_nr_decode.py
+          # Only the existing ordinary neutral host JPEG test needs Pillow.
+          test "$(uname -m)" = x86_64
+          python3.12 -c 'import sys; assert sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 12)'
+          host_venv="$RUNNER_TEMP/nr-batch-host-venv"
+          host_requirements="$RUNNER_TEMP/nr-batch-host-requirements.txt"
+          python3.12 -m venv "$host_venv"
+          # Official PyPI CPython 3.12 manylinux 2.27/2.28 x86-64 wheel, Pillow 13.0.0.
+          printf '%s\n' 'Pillow==13.0.0 --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca' > "$host_requirements"
+          "$host_venv/bin/python" -m pip --isolated --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --no-cache-dir --no-deps \
+            --only-binary=:all: --require-hashes -r "$host_requirements"
+          "$host_venv/bin/python" -c 'import PIL; assert PIL.__version__ == "13.0.0"'
+          "$host_venv/bin/python" -B tools/tests/test_lumia_nr_decode.py
 
           test -z "$(git status --porcelain --untracked-files=no)"
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
