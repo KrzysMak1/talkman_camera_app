@@ -120,6 +120,11 @@ public final class LumiaLivingImage {
         synchronized (clipLock) { if (serial > 0) jpegs.put(data, serial); }
     }
 
+    /** Inspect this exact JPEG's sidecar without consuming its capture association. */
+    static boolean hasTag(byte[] data) {
+        synchronized (jpegs) { return data != null && jpegs.containsKey(data); }
+    }
+
     public static Long take(byte[] data) { return data == null ? null : jpegs.remove(data); }
 
     private static final class Relay implements SurfaceTexture.OnFrameAvailableListener {

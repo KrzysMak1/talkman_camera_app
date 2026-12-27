@@ -17,7 +17,15 @@ class CompanionTest(unittest.TestCase):
         adapter=s[s.index('private static void saveArcSourceCopy'):s.index('private static void replacePhoto')]
         replace=s[s.index('private static void replacePhoto'):s.index('private void arcJobFinished')]
         privacy=s[s.index('private static boolean sourceCompanionNoLocation'):s.index('private static ArcSourceCopy prepareArcSourceCopy')]
-        self.assertIn('!LumiaWindowsArc.flag("persist.debug.lumia.arc_keep_source")',prepare)
+        selectors=s[s.index('private static boolean arcExactSourceRequested'):s.index('private static boolean sourceCompanionNoLocation')]
+        self.assertIn('LumiaWindowsArc.flag("persist.debug.lumia.arc_keep_source")',selectors)
+        self.assertIn('"talkman".equals(Build.DEVICE) && !arcExactSourceRequested()',selectors)
+        self.assertIn('LumiaWindowsArc.flag("persist.debug.lumia.arc_keep_source_clean")',selectors)
+        self.assertIn('(!clean && !arcExactSourceRequested())',prepare)
+        self.assertIn('LumiaArcSourceCompanion.cleanCompanionName(c.getString(0))',prepare)
+        self.assertIn('LumiaArcSourceCompanion.companionName(c.getString(0))',prepare)
+        self.assertLess(prepare.index('!sourceCompanionNoLocation(source)'),prepare.index('LumiaArcSourceCompanion.cleanComparison(source)'))
+        self.assertEqual(prepare.count('!sourceCompanionNoLocation(source)'),2)
         self.assertIn('request.store_location || request.store_geo_direction || request.store_ypr',prepare)
         self.assertIn('!file.getName().equals(c.getString(0))',prepare)
         self.assertIn('!ctx.getPackageName().equals(c.getString(4))',prepare)
@@ -33,7 +41,7 @@ class CompanionTest(unittest.TestCase):
         self.assertLess(replace.index('publishedFile(ctx,uri)'),replace.index('android.system.Os.rename'))
         self.assertLess(replace.index('android.system.Os.rename'),replace.index('saveArcSourceCopy(ctx,uri,source)'))
         self.assertIn('java.util.Arrays.equals(snapshot,digest(tmp))',replace)
-        self.assertIn('source!=null && LumiaWindowsArc.flag("persist.debug.lumia.arc_keep_source")',replace)
+        self.assertIn('source!=null && (source.clean ? arcCleanSourceRequested() : arcExactSourceRequested())',replace)
         self.assertIn('MediaStore.Images.Media.IS_PENDING,1',adapter)
         self.assertIn('MediaStore.Images.Media.IS_PENDING,0',adapter)
         self.assertIn('MediaStore.VOLUME_EXTERNAL_PRIMARY',adapter)
@@ -46,6 +54,104 @@ class CompanionTest(unittest.TestCase):
         for gate in ('!request.image_capture_intent','request.process_type==Request.ProcessType.NORMAL','request.jpeg_images.size()==1','request.image_format==Request.ImageFormat.STD','request.remove_device_exif==Request.RemoveDeviceExif.OFF','MainActivity.useScopedStorage()','!main_activity.getStorageUtils().isUsingSAF()','RawPref.RAWPREF_JPEG_ONLY'):
             self.assertIn(gate,background)
         self.assertEqual(s.count('saveArcSourceCopy(ctx,uri,source)'),1)
+
+    def test_clean_comparison_ordinary(self):
+        with tempfile.TemporaryDirectory() as d:
+            d=Path(d); java=d/'TestCleanComparison.java'
+            java.write_text(r'''package net.sourceforge.opencamera;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Arrays;
+
+public final class TestCleanComparison {
+    static void check(boolean value, String test) { if (!value) throw new AssertionError(test); }
+    static byte[] ordinaryJPEG() throws Exception {
+        BufferedImage im=new BufferedImage(32,24,BufferedImage.TYPE_INT_RGB);
+        for(int y=0;y<24;y++) for(int x=0;x<32;x++) im.setRGB(x,y,((x*7)<<16)|((y*9)<<8)|((x+y)*3));
+        ByteArrayOutputStream out=new ByteArrayOutputStream(); ImageIO.write(im,"JPEG",out); return out.toByteArray();
+    }
+    static byte[] withExif(byte[] jpeg, boolean le, boolean software, int orientation) throws Exception {
+        byte[] comment="Neutral camera\0".getBytes(StandardCharsets.US_ASCII);
+        int n=software?2:1, head=8+2+12*n+4;
+        ByteBuffer b=ByteBuffer.allocate(head+(software?comment.length:0)).order(le?ByteOrder.LITTLE_ENDIAN:ByteOrder.BIG_ENDIAN);
+        b.put((byte)(le?'I':'M')).put((byte)(le?'I':'M')).putShort((short)42).putInt(8).putShort((short)n);
+        // Legitimate ordinary EXIF field ordering; Software precedes orientation on purpose.
+        if(software) b.putShort((short)0x0131).putShort((short)2).putInt(comment.length).putInt(head);
+        b.putShort((short)0x0112).putShort((short)3).putInt(1).putShort((short)orientation).putShort((short)0).putInt(0);
+        if(software)b.put(comment);
+        ByteArrayOutputStream out=new ByteArrayOutputStream(); out.write(jpeg,0,2); out.write(255);out.write(225);
+        int size=2+6+b.capacity(); out.write(size>>>8);out.write(size&255);out.write(new byte[]{'E','x','i','f',0,0});out.write(b.array());out.write(jpeg,2,jpeg.length-2);return out.toByteArray();
+    }
+    static byte[] nestedOrdinary(byte[] jpeg) throws Exception {
+        // Ordinary linked IFD0 -> EXIF -> Interoperability, standard types.
+        ByteBuffer b=ByteBuffer.allocate(98).order(ByteOrder.BIG_ENDIAN);
+        b.put((byte)'M').put((byte)'M').putShort((short)42).putInt(8).putShort((short)3);
+        b.putShort((short)0x0131).putShort((short)2).putInt(4).put(new byte[]{'A','p','p',0});
+        b.putShort((short)0x0112).putShort((short)3).putInt(1).putShort((short)8).putShort((short)0);
+        b.putShort((short)0x8769).putShort((short)4).putInt(1).putInt(50).putInt(0);
+        b.putShort((short)2);
+        b.putShort((short)0x9000).putShort((short)7).putInt(4).put(new byte[]{'0','2','2','0'});
+        b.putShort((short)0xa005).putShort((short)4).putInt(1).putInt(80).putInt(0);
+        b.putShort((short)1).putShort((short)1).putShort((short)2).putInt(4).put(new byte[]{'R','9','8',0}).putInt(0);
+        byte[] t=b.array();
+        ByteArrayOutputStream out=new ByteArrayOutputStream();out.write(jpeg,0,2);out.write(255);out.write(225);
+        int size=2+6+t.length;out.write(size>>>8);out.write(size&255);out.write(new byte[]{'E','x','i','f',0,0});out.write(t);out.write(jpeg,2,jpeg.length-2);return out.toByteArray();
+    }
+    static byte[] coded(byte[] jpeg) throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream(); out.write(jpeg,0,2); int p=2;
+        while(p<jpeg.length) {
+            int mark=jpeg[p+1]&255, len=((jpeg[p+2]&255)<<8)|(jpeg[p+3]&255);
+            if(mark==0xda){out.write(jpeg,p,jpeg.length-p);return out.toByteArray();}
+            if(mark!=0xe1)out.write(jpeg,p,len+2);
+            p+=len+2;
+        }
+        throw new AssertionError("no scan");
+    }
+    static int orientation(byte[] jpeg) {
+        // Candidate builds a fixed big-endian single-tag IFD directly after SOI.
+        return ((jpeg[30]&255)<<8)|(jpeg[31]&255);
+    }
+    public static void main(String[] args) throws Exception {
+        byte[] jpeg=ordinaryJPEG();
+        check(LumiaArcSourceCompanion.ordinaryJpeg(jpeg),"baseline strict retains real plain JPEG");
+        check(LumiaArcSourceCompanion.companionName("photo.jpg").equals("photo_ARC_SOURCE.jpg"),"strict naming unchanged");
+        check(LumiaArcSourceCompanion.cleanCompanionName("photo.jpg").equals("photo_ARC_SOURCE_CLEAN.jpg"),"explicit separate clean name");
+        for(boolean le:new boolean[]{false,true}) for(int orient:new int[]{1,6,8}) {
+            byte[] original=withExif(jpeg,le,true,orient), before=original.clone();
+            // No private data: Software string is ordinary neutral test metadata.
+            byte[] hash=MessageDigest.getInstance("SHA-256").digest(original);
+            check(Arrays.equals(original,LumiaArcSourceCompanion.readVerifiedContents(new ByteArrayInputStream(original),hash)),"verified source bytes");
+            check(LumiaArcSourceCompanion.readVerified(new ByteArrayInputStream(original),hash)==null,"strict mode remains strict (ordinary Software metadata)");
+            byte[] clean=LumiaArcSourceCompanion.cleanComparison(original);
+            check(clean!=null&&LumiaArcSourceCompanion.ordinaryJpeg(clean),"sanitized qualifies strict");
+            check(Arrays.equals(original,before),"never mutates source");
+            check(Arrays.equals(coded(original),coded(clean)),"encoded image markers and scan unchanged");
+            check(orientation(clean)==orient,"minimal safe orientation exact");
+            check(!new String(clean,StandardCharsets.ISO_8859_1).contains("Neutral camera"),"Software not retained");
+            BufferedImage a=ImageIO.read(new ByteArrayInputStream(original)), b=ImageIO.read(new ByteArrayInputStream(clean));
+            check(Arrays.equals(a.getRGB(0,0,32,24,null,0,32),b.getRGB(0,0,32,24,null,0,32)),"decoded pixels exact");
+            byte[] strict=withExif(jpeg,le,false,orient), digest=MessageDigest.getInstance("SHA-256").digest(strict);
+            check(Arrays.equals(strict,LumiaArcSourceCompanion.readVerified(new ByteArrayInputStream(strict),digest)),"existing exact strict standard EXIF");
+        }
+        byte[] nested=nestedOrdinary(jpeg), nestedClean=LumiaArcSourceCompanion.cleanComparison(nested);
+        check(nestedClean!=null && orientation(nestedClean)==8 && Arrays.equals(coded(nested),coded(nestedClean)),"linked ordinary owner-layout EXIF and interop, same coded image");
+        check(Arrays.equals(jpeg,LumiaArcSourceCompanion.cleanComparison(jpeg)),"plain neutral baseline unchanged");
+        System.out.println("PASS: 7 neutral real ordinary JPEG variants including linked Exif/Interop, TIFF II/MM, exact scan/pixels/orientation, strict mode unchanged");
+    }
+}
+''')
+            compiler=[shutil.which('javac')] if shutil.which('javac') else ['java','-m','jdk.compiler/com.sun.tools.javac.Main']
+            result=subprocess.run(compiler+['-d',str(d),str(JAVA/'LumiaArcSourceCompanion.java'),str(java)],capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            result=subprocess.run(['java','-cp',str(d),'net.sourceforge.opencamera.TestCleanComparison'],capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertIn('PASS: 7 neutral real ordinary JPEG variants',result.stdout)
 
     def test_actual_helper_with_ordinary_jpeg_and_pending_lifecycle(self):
         with tempfile.TemporaryDirectory() as d:
