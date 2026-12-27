@@ -1312,6 +1312,25 @@ public class ImageSaver extends Thread {
             if( MyDebug.LOG )
                 Log.d(TAG, "average");
 
+            // The original batch and its sidecar ownership are never reordered.
+            // Base-image saving can rewrite the source JPEG in place; keep the
+            // reference experiment off for that mode.
+            byte[] nrReferenceJpeg = request.jpeg_images.get(0);
+            final boolean nrReferenceEligible = request.jpeg_images.size() >= 2
+                    && "talkman".equals(Build.DEVICE) && request.using_camera2
+                    && !request.using_camera_extensions && !request.is_front_facing
+                    && !request.image_capture_intent && request.image_format == Request.ImageFormat.STD
+                    && request.save_base == Request.SaveBase.SAVEBASE_NONE
+                    && (request.preshot_bitmaps == null || request.preshot_bitmaps.isEmpty())
+                    && !request.do_auto_stabilise && !request.mirror
+                    && request.remove_device_exif == Request.RemoveDeviceExif.OFF
+                    && LumiaWindowsArc.flag("persist.debug.lumia.nr_sharp_reference")
+                    && !LumiaLivingImage.hasTag(nrReferenceJpeg)
+                    && !LumiaLivingImage.hasTag(request.jpeg_images.get(1))
+                    && !LumiaWindowsArc.tagged(nrReferenceJpeg)
+                    && !LumiaWindowsArc.tagged(request.jpeg_images.get(1))
+                    && LumiaNrReference.sameCaptureSettings(nrReferenceJpeg, request.jpeg_images.get(1),
+                            request.iso, request.exposure_time);
             saveBaseImages(request, "_");
             main_activity.savingImage(true);
 
@@ -1412,6 +1431,16 @@ public class ImageSaver extends Thread {
                             !request.using_camera_extensions && !request.is_front_facing &&
                             !request.image_capture_intent && request.image_format == Request.ImageFormat.STD &&
                             LumiaWindowsArc.flag("persist.debug.lumia.nr_temporal_taper");
+                    // The initial pair is already decoded and has avg_factor=1.
+                    // Choose the alignment anchor without changing the later frame order.
+                    if (nrReferenceEligible && !nrTemporalTaper
+                            && LumiaNrReference.preferSecond(bitmap0, bitmap1)) {
+                        Bitmap first = bitmap0;
+                        bitmap0 = bitmap1;
+                        bitmap1 = first;
+                        nrReferenceJpeg = request.jpeg_images.get(1);
+                        Log.i(TAG, "LUMIA_NR_REFERENCE index=1");
+                    }
                     HDRProcessor.AvgData avg_data = hdrProcessor.processAvg(bitmap0, bitmap1, avg_factor,
                             request.iso, request.exposure_time, request.zoom_factor, nrTemporalTaper);
                     if( bitmaps != null ) {
@@ -1524,7 +1553,7 @@ public class ImageSaver extends Thread {
 
             if( MyDebug.LOG )
                 Log.d(TAG, "save NR image");
-            success = saveSingleImageNow(request, request.jpeg_images.get(0), nr_bitmap, nr_suffix, true, true, true, false);
+            success = saveSingleImageNow(request, nrReferenceJpeg, nr_bitmap, nr_suffix, true, true, true, false);
             if( MyDebug.LOG && !success )
                 Log.e(TAG, "saveSingleImageNow failed for nr image");
             nr_bitmap.recycle();
