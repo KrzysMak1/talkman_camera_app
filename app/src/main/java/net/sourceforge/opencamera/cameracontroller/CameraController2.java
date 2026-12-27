@@ -1,6 +1,7 @@
 package net.sourceforge.opencamera.cameracontroller;
 
 import net.sourceforge.opencamera.HDRProcessor;
+import net.sourceforge.opencamera.LumiaRawBurst;
 import net.sourceforge.opencamera.LumiaWindowsArc;
 import net.sourceforge.opencamera.LumiaNrMotion;
 import net.sourceforge.opencamera.MyDebug;
@@ -529,6 +530,7 @@ public class CameraController2 extends CameraController {
 
     private volatile boolean windowsFlashSchedule;
     private volatile boolean windowsFastStill;
+    private volatile int lumiaMergeImages; // buffers of the current RAW reader kept for LumiaRawBurst, 0 = off
     private volatile boolean windowsFastVideo;
     private volatile boolean windowsStillLsc;
     private volatile boolean windowsRearStill;
@@ -1768,6 +1770,14 @@ public class CameraController2 extends CameraController {
             if( MyDebug.LOG )
                 Log.d(TAG, "new still raw image available");
             Image acquired = null;
+            if (lumiaMergeImages > 0) {
+                synchronized (background_camera_lock) {
+                    if (reader != imageReaderRaw) return;
+                    acquired = reader.acquireNextImage();
+                }
+                // more frames of the last photo: not a picture of their own
+                if (acquired == null || LumiaRawBurst.take(acquired)) return;
+            }
             if (zslStandard) {
                 synchronized (background_camera_lock) {
                     if (reader != imageReaderRaw) return;
@@ -2380,6 +2390,7 @@ public class CameraController2 extends CameraController {
     /** Closes the captureSession, if it exists.
      */
     private void closeCaptureSession() {
+        LumiaRawBurst.awaitCaptured(); // needs neither the lock nor the camera handler
         synchronized( background_camera_lock ) {
             lumiaNrExposureTrace = null;
             if( captureSession != null ) {
@@ -2553,6 +2564,7 @@ public class CameraController2 extends CameraController {
         }
         if( MyDebug.LOG )
             Log.d(TAG, "closePictureImageReader()");
+        LumiaRawBurst.readerClosing();
         if( imageReader != null ) {
             imageReader.close();
             imageReader = null;
@@ -5123,7 +5135,11 @@ public class CameraController2 extends CameraController {
         if( want_raw && raw_size != null && !previewIsVideoMode && !onceSession ) {
             // unlike the JPEG imageReader, we can't read the data and close the image straight away, so we need to allow a larger
             // value for maxImages
-            imageReaderRaw = ImageReader.newInstance(raw_size.getWidth(), raw_size.getHeight(), ImageFormat.RAW_SENSOR, max_raw_images);
+            lumiaMergeImages = "0".equals(cameraIdS) && raw_size.getWidth() == 5344 && !zslStandard
+                    && sessionType == SessionType.SESSIONTYPE_NORMAL && "talkman".equals(Build.DEVICE)
+                    ? LumiaRawBurst.readerImages() : 0;
+            imageReaderRaw = ImageReader.newInstance(raw_size.getWidth(), raw_size.getHeight(), ImageFormat.RAW_SENSOR,
+                    max_raw_images + lumiaMergeImages);
             if (zslStandard && max_raw_images >= 2) {
                 zslHistory = new ZslHistory<>(max_raw_images);
                 zslNext = zslDiscardNs = 0;
@@ -7835,7 +7851,13 @@ public class CameraController2 extends CameraController {
                             }
                             net.sourceforge.opencamera.LumiaLivingImage.markShutter();
                             LumiaWindowsArc.mark("request");
+                            LumiaRawBurst merge = lumiaMergeWanted()
+                                    ? LumiaRawBurst.arm(context, capture_result_iso, capture_result_exposure_time) : null;
                             captureSession.capture(capture, previewCaptureCallback, handler);
+                            if (merge != null) {
+                                stillBuilder.removeTarget(imageReader.getSurface());
+                                merge.capture(captureSession, stillBuilder);
+                            }
                             if( lumia_fnf_request != null ) {
                                 captureSession.capture(lumia_fnf_request, lumiaFnfCallback, handler);
                                 Log.i(TAG, "Lumia Dynamic Flash: no-flash reference frame requested");
@@ -7876,6 +7898,16 @@ public class CameraController2 extends CameraController {
         if( MyDebug.LOG ) {
             Log.d(TAG, "takePictureAfterPrecapture() took: " + (System.currentTimeMillis() - debug_time));
         }
+    }
+
+    /** More RAW frames after this still (rawmerge): only an ordinary automatic rear photo without any light. */
+    private boolean lumiaMergeWanted() {
+        String flash = camera_settings.flash_value;
+        return lumiaMergeImages > 0 && raw_todo && imageReaderRaw != null && !previewIsVideoMode
+                && sessionType == SessionType.SESSIONTYPE_NORMAL && burst_type == BurstType.BURSTTYPE_NONE
+                && !camera_settings.has_iso && capture_result_has_iso && capture_result_has_exposure_time
+                && !fake_precapture_torch_performed && !lumiaFreshFlashStill && lumia_fnf_request == null
+                && ("flash_off".equals(flash) || ("flash_auto".equals(flash) && lumia_skip_auto_flash));
     }
 
     public static List<Float> setupFocusBracketingDistances(float source, float target, int count) {

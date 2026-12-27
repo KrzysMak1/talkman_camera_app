@@ -66,6 +66,7 @@ public final class CropOwnershipContract {
         long rawNs;
         float[] face,lensShading;
     }
+    static void dropBurst(Packet p) {} // rawmerge frames: test_lumia_raw_burst.py
     static FileDescriptor input,output;
     static final float[] FACE={1,2,3,4}, CROP={5,6,7,8}, MESH={9,10};
     static FileDescriptor rawFile(String name) throws Exception {
@@ -177,7 +178,7 @@ public final class CropOwnershipContract {
 class LumiaArcCropOwnership(unittest.TestCase):
     def test_exact_only_production_change(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'7a3196b99a41d3563671d7cc5925ca6591949b39','3f0aa20f361eba7159b770a1b145e81811eb4829'))  # exact SW JPEG encoder result delta
+        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'7a3196b99a41d3563671d7cc5925ca6591949b39','3f0aa20f361eba7159b770a1b145e81811eb4829','b85c44861c5bf3c136e7e8d9448829046271f4db'))  # exact SW JPEG encoder result delta
 
     def test_actual_crop_and_retry_ownership(self):
         with tempfile.TemporaryDirectory() as d:

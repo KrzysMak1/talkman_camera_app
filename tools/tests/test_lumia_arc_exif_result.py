@@ -151,7 +151,7 @@ public final class ExifResultContract {
 class LumiaArcExifResult(unittest.TestCase):
     def test_exact_only_production_change(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertEqual(blob(ARC.replace(NEW,OLD,1)),BASE)
+        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'6068bc92a47f5a163419571d80b961d8bf2f68a1'))  # rawmerge
 
     def test_actual_file_exif_result_and_cleanup(self):
         with tempfile.TemporaryDirectory() as d:
