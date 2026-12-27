@@ -95,6 +95,18 @@ final class LumiaArcJpeg {
             dst.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, Double.toString(seconds));
             long apex = Math.round(-Math.log(seconds) / Math.log(2.0) * 1000000);
             dst.setAttribute(ExifInterface.TAG_SHUTTER_SPEED_VALUE, apex + "/1000000");
+            // The donor's ISO 12232 fields describe its own sensitivity, not this RAW.
+            // A value of 65535 may represent a larger value, so do not infer an exact mismatch.
+            int donorSensitivity = src.getAttributeInt(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0);
+            if (donorSensitivity > 0 && donorSensitivity < 65535 && sensitivity < 65535
+                    && donorSensitivity != sensitivity) {
+                dst.setAttribute(ExifInterface.TAG_SENSITIVITY_TYPE, null);
+                dst.setAttribute(ExifInterface.TAG_STANDARD_OUTPUT_SENSITIVITY, null);
+                dst.setAttribute(ExifInterface.TAG_RECOMMENDED_EXPOSURE_INDEX, null);
+                dst.setAttribute(ExifInterface.TAG_ISO_SPEED, null);
+                dst.setAttribute(ExifInterface.TAG_ISO_SPEED_LATITUDE_YYY, null);
+                dst.setAttribute(ExifInterface.TAG_ISO_SPEED_LATITUDE_ZZZ, null);
+            }
             dst.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, Integer.toString(sensitivity));
         }
         dst.setAttribute(ExifInterface.TAG_SOFTWARE, "Aparat Lumia / Windows ARC");
