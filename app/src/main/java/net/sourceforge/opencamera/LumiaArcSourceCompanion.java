@@ -30,8 +30,25 @@ final class LumiaArcSourceCompanion {
         return stem + SUFFIX + extension;
     }
 
+    /** Separate opt-in name. A clean comparison is NOT the original metadata. */
+    static String cleanCompanionName(String original) {
+        if (original == null) return null;
+        int dot = original.lastIndexOf('.');
+        if (dot <= 0 || original.substring(0,dot).toUpperCase(Locale.ROOT).endsWith(SUFFIX + "_CLEAN")) return null;
+        String exact = companionName(original);
+        if (exact == null) return null;
+        int extension = exact.lastIndexOf('.');
+        return exact.substring(0,extension) + "_CLEAN" + exact.substring(extension);
+    }
+
     /** Exact previously accepted native bytes, never a new encoder or EXIF write. */
     static byte[] readVerified(InputStream source, byte[] expectedDigest) throws IOException {
+        byte[] bytes = readVerifiedContents(source,expectedDigest);
+        return bytes != null && ordinaryJpeg(bytes) ? bytes : null;
+    }
+
+    /** Identity/digest only. Callers must separately enforce their metadata policy. */
+    static byte[] readVerifiedContents(InputStream source, byte[] expectedDigest) throws IOException {
         if (source == null) return null;
         try (InputStream in = source) {
             if (expectedDigest == null || expectedDigest.length != 32) return null;
@@ -49,8 +66,7 @@ final class LumiaArcSourceCompanion {
                 out.write(buffer, 0, n);
             }
             if (!MessageDigest.isEqual(expectedDigest, digest.digest())) return null;
-            byte[] bytes = out.toByteArray();
-            return ordinaryJpeg(bytes) ? bytes : null;
+            return out.toByteArray();
         }
     }
 
@@ -313,6 +329,120 @@ final class LumiaArcSourceCompanion {
             p=end;
         }
         return false;
+    }
+
+    /** Optional comparison metadata survey. Output never contains source EXIF bytes.
+     * Only the linked primary/Exif/Interop graph is examined, with unique tags,
+     * bounded non-overlapping values, known fields, and no GPS or other IFD.
+     * Unreferenced data is discarded wholesale, not considered safe metadata.
+     * A proven orientation 1..8 is copied as a newly generated numeric tag.
+     * -1 is ineligible; 0 means no orientation tag. */
+    private static int cleanOrientation(byte[] b,int base,int end) {
+        if (end-base<8) return -1;
+        boolean little=begins(b,base,end,"II");
+        if ((!little && !begins(b,base,end,"MM")) || u16(b,base+2,little)!=42) return -1;
+        long first=u32(b,base+4,little);
+        boolean[] used=new boolean[end-base];
+        if (!mark(used,0,8)) return -1;
+        long[] ifds=new long[3]; int[] kinds=new int[3];
+        ifds[0]=first; kinds[0]=PRIMARY;
+        int size=1,orientation=0;
+        int[] widths={0,1,1,2,4,8,1,1,2,4,8};
+        for (int n=0;n<size;n++) {
+            long offset=ifds[n]; int kind=kinds[n];
+            if (offset<8 || offset>end-base-2L) return -1;
+            int p=base+(int)offset, count=u16(b,p,little);
+            long tail=(long)p+2+12L*count;
+            if (tail>end-4L || !mark(used,(int)offset,(int)(tail-p+4))) return -1;
+            java.util.HashSet<Integer> tags=new java.util.HashSet<>();
+            for (p+=2;p<tail;p+=12) {
+                int tag=u16(b,p,little),type=u16(b,p+2,little);
+                if (!tags.add(tag) || type<=0 || type>=widths.length) return -1;
+                long values=u32(b,p+4,little),value=u32(b,p+8,little),bytes=values*widths[type];
+                if (bytes<=0 || bytes>end-base) return -1;
+                int at=p+8;
+                if (bytes>4) {
+                    if (value<8 || value>end-base || bytes>end-base-value || !mark(used,(int)value,(int)bytes)) return -1;
+                    at=base+(int)value;
+                } else for (int pad=(int)bytes;pad<4;pad++) if (u(b,at+pad)!=0) return -1;
+                // The known Software field is discarded, never trusted or copied.
+                boolean software=kind==PRIMARY && tag==0x0131 && type==2 && bytes<=256 && u(b,at+(int)bytes-1)==0;
+                // Exact additional camera representations from the owner structural
+                // survey are discarded as well. This does not broaden ordinaryExif.
+                boolean knownCameraField=kind==EXIF && (
+                        (type==2 && ((tag==0x9000 && exact(b,at,(int)bytes,"0220\0")) ||
+                                (tag==0xa000 && exact(b,at,(int)bytes,"0100\0")) ||
+                                (tag==0x9101 && exact(b,at,(int)bytes,"???\0")) ||
+                                (tag==0xa301 && exact(b,at,(int)bytes,"\0")))));
+                if (!software && !knownCameraField && !safeTag(b,at,(int)bytes,kind,tag,type,values,little)) return -1;
+                if (kind==PRIMARY && tag==0x0112) orientation=u16(b,at,little);
+                if (tag==0x8769 || tag==0xa005) {
+                    int target=tag==0x8769?EXIF:INTEROP;
+                    if (!addIfd(ifds,kinds,size,value,target)) return -1;
+                    ifds[size]=value; kinds[size++]=target;
+                }
+            }
+            // No linked secondary thumbnail: scope is single ordinary image.
+            if (u32(b,(int)tail,little)!=0) return -1;
+        }
+        return orientation;
+    }
+
+    /** Ordinary baseline JPEG comparison with fresh minimal orientation metadata.
+     * All original EXIF bytes are removed. JPEG coding/scan bytes remain exact.
+     * Unknown APP/COM, XMP, repeated APP1 and trailing data remain ineligible.
+     * The Android caller separately rejects location/preferences on the original. */
+    static byte[] cleanComparison(byte[] b) {
+        if (b==null || b.length<4 || b.length>MAX_BYTES || u(b,0)!=255 || u(b,1)!=216) return null;
+        ByteArrayOutputStream out=new ByteArrayOutputStream(b.length);
+        out.write(255);out.write(216);
+        int p=2,exif=0,baseline=0,jfif=0;
+        while (p<b.length) {
+            int begin=p;
+            if (u(b,p++)!=255) return null;
+            while (p<b.length && u(b,p)==255) p++;
+            if (p>=b.length) return null;
+            int marker=u(b,p++);
+            if (p+2>b.length) return null;
+            int length=(u(b,p)<<8)|u(b,p+1);
+            if (length<2 || length>b.length-p) return null;
+            int payload=p+2,end=p+length;
+            if (marker==0xe1) {
+                if (++exif!=1 || !begins(b,payload,end,"Exif\0\0")) return null;
+                int orientation=cleanOrientation(b,payload+6,end);
+                if (orientation<0) return null;
+                // Fixed, freshly generated TIFF/EXIF, with orientation only.
+                if (orientation!=0) {
+                    byte[] exifOrientation={(byte)255,(byte)225,0,34,'E','x','i','f',0,0,
+                            'M','M',0,42,0,0,0,8,0,1,1,18,0,3,0,0,0,1,0,(byte)orientation,0,0,0,0,0,0};
+                    out.write(exifOrientation,0,exifOrientation.length);
+                }
+            } else if (marker==0xe0) {
+                if (++jfif!=1 || !ordinaryJfif(b,payload,end)) return null;
+                out.write(b,begin,end-begin);
+            } else if (marker==0xc0) {
+                if (++baseline!=1) return null;
+                out.write(b,begin,end-begin);
+            } else if (marker==0xda) {
+                if (baseline!=1) return null;
+                for (p=end;p<b.length;) {
+                    if (u(b,p++)!=255) continue;
+                    while (p<b.length && u(b,p)==255) p++;
+                    if (p>=b.length) return null;
+                    int code=u(b,p++);
+                    if (code==0 || (code>=0xd0 && code<=0xd7)) continue;
+                    if (code!=0xd9 || p!=b.length) return null;
+                    out.write(b,begin,b.length-begin);
+                    byte[] cleaned=out.toByteArray();
+                    return cleaned.length<=MAX_BYTES && ordinaryJpeg(cleaned) ? cleaned : null;
+                }
+                return null;
+            } else if (marker==0xc4 || marker==0xdb || marker==0xdd) {
+                out.write(b,begin,end-begin);
+            } else return null;
+            p=end;
+        }
+        return null;
     }
 
     interface Store<T> {
