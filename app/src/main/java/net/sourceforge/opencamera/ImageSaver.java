@@ -1383,6 +1383,10 @@ public class ImageSaver extends Thread {
                             sub_jpeg_list.add(request.jpeg_images.get(j));
                         }
                         bitmaps = ImageUtils.loadBitmaps(sub_jpeg_list, -1, inSampleSize);
+                        if (bitmaps == null) {
+                            main_activity.savingImage(false);
+                            return false;
+                        }
                         if( MyDebug.LOG )
                             Log.d(TAG, "length of bitmaps list is now: " + bitmaps.size());
                         bitmap0 = bitmaps.get(0);
@@ -1450,6 +1454,11 @@ public class ImageSaver extends Thread {
                                     sub_jpeg_list.add(request.jpeg_images.get(j));
                                 }
                                 List<Bitmap> new_bitmaps = ImageUtils.loadBitmaps(sub_jpeg_list, -1, inSampleSize);
+                                if (new_bitmaps == null) {
+                                    avg_data.destroy();
+                                    main_activity.savingImage(false);
+                                    return false;
+                                }
                                 bitmaps.addAll(new_bitmaps);
                                 if( MyDebug.LOG )
                                     Log.d(TAG, "length of bitmaps list is now: " + bitmaps.size());
@@ -1980,9 +1989,20 @@ public class ImageSaver extends Thread {
     private static final class ArcSourceCopy {
         final byte[] bytes;
         final String name, relativePath;
-        ArcSourceCopy(byte[] bytes, String name, String relativePath) {
-            this.bytes=bytes; this.name=name; this.relativePath=relativePath;
+        final boolean clean;
+        ArcSourceCopy(byte[] bytes, String name, String relativePath, boolean clean) {
+            this.bytes=bytes; this.name=name; this.relativePath=relativePath; this.clean=clean;
         }
+    }
+
+    // Both flags on means exact-only, never an implicit switch to a clean copy.
+    private static boolean arcExactSourceRequested() {
+        return LumiaWindowsArc.flag("persist.debug.lumia.arc_keep_source");
+    }
+
+    private static boolean arcCleanSourceRequested() {
+        return "talkman".equals(Build.DEVICE) && !arcExactSourceRequested()
+                && LumiaWindowsArc.flag("persist.debug.lumia.arc_keep_source_clean");
     }
 
     /** Exact source bytes only, no added EXIF. For the initial experiment skip
@@ -2037,8 +2057,9 @@ public class ImageSaver extends Thread {
                                                       Request request, File file, byte[] snapshot) throws IOException {
         // Scoped-storage background ARC only; never extra data by default or for
         // location/direction-enabled captures, even when the owner opts in.
+        boolean clean=arcCleanSourceRequested();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
-                !LumiaWindowsArc.flag("persist.debug.lumia.arc_keep_source") ||
+                (!clean && !arcExactSourceRequested()) ||
                 request.store_location || request.store_geo_direction || request.store_ypr ||
                 file.length() > LumiaArcSourceCompanion.MAX_BYTES)
             return null;
@@ -2051,13 +2072,19 @@ public class ImageSaver extends Thread {
                     !"image/jpeg".equalsIgnoreCase(c.getString(2)) || c.getInt(3)!=0 ||
                     !ctx.getPackageName().equals(c.getString(4)) || !file.getName().equals(c.getString(0)))
                 return null;
-            name=LumiaArcSourceCompanion.companionName(c.getString(0));
+            name=clean ? LumiaArcSourceCompanion.cleanCompanionName(c.getString(0))
+                    : LumiaArcSourceCompanion.companionName(c.getString(0));
             relativePath=c.getString(1);
         }
         if (name==null || relativePath.isEmpty()) return null;
-        byte[] source=LumiaArcSourceCompanion.readVerified(new java.io.FileInputStream(file),snapshot);
+        byte[] source=clean ? LumiaArcSourceCompanion.readVerifiedContents(new java.io.FileInputStream(file),snapshot)
+                : LumiaArcSourceCompanion.readVerified(new java.io.FileInputStream(file),snapshot);
         if (source==null || !sourceCompanionNoLocation(source)) return null;
-        return new ArcSourceCopy(source,name,relativePath);
+        if (clean) {
+            source=LumiaArcSourceCompanion.cleanComparison(source);
+            if (source==null || !sourceCompanionNoLocation(source)) return null;
+        }
+        return new ArcSourceCopy(source,name,relativePath,clean);
     }
 
     private static void saveArcSourceCopy(android.content.Context ctx, Uri original, ArcSourceCopy source) throws IOException {
@@ -2115,7 +2142,7 @@ public class ImageSaver extends Thread {
                     new String[]{"image/jpeg"},null);
             ctx.getContentResolver().notifyChange(uri,null);
             // No second media item until the main processed JPEG is replaced.
-            if (source!=null && LumiaWindowsArc.flag("persist.debug.lumia.arc_keep_source")) {
+            if (source!=null && (source.clean ? arcCleanSourceRequested() : arcExactSourceRequested())) {
                 try {
                     saveArcSourceCopy(ctx,uri,source);
                 } catch (Exception | OutOfMemoryError e) {
