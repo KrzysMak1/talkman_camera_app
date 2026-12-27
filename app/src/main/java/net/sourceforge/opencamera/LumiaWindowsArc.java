@@ -886,6 +886,30 @@ public final class LumiaWindowsArc {
                 started = stageStart(fast);
             }
         }
+        // Independent horizontal rectangle experiment; the vertical fast path
+        // above and the original full-frame read below keep their own behavior.
+        if ("2".equals(fast) && "ARC".equals(render) &&
+                flag("persist.debug.lumia.arc_pack_rect") && width == 5344 && height == 3744 &&
+                LumiaArcRectCrop.eligible(width,height,win.left,win.top,win.width(),win.height(),offset)) {
+            try {
+                long fullBytes = (long)width * height * 3 / 2;
+                if (Os.fstat(out).st_size < offset + fullBytes)
+                    throw new IllegalStateException("short NV12");
+                byte[] packed = LumiaArcRectCrop.read(
+                        (dst, at, count, position) -> Os.pread(out, dst, at, count, position),
+                        width,height,win.left,win.top,win.width(),win.height(),offset);
+                stage(started, capture, render, "pread_rect");
+                started = stageStart(fast);
+                int cropWidth = win.width(), cropHeight = win.height();
+                LumiaArcJpeg.swapCrop(packed, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
+                stage(started, capture, render, "uv_swap");
+                YuvImage yuv = new YuvImage(packed, ImageFormat.NV21, cropWidth, cropHeight, null);
+                return jpegFor(yuv, new Rect(0,0,cropWidth,cropHeight), tw, th, fast, capture, render);
+            } catch (Exception e) {
+                Log.w(TAG, "ARC_APP_RECT_PACK_FALLBACK capture=" + capture + " render=" + render, e);
+                started = stageStart(fast);
+            }
+        }
         int outBytes = width * height * 3 / 2;
         byte[] nv = new byte[outBytes];
         int done = 0;
