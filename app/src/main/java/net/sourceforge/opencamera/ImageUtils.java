@@ -167,6 +167,7 @@ public class ImageUtils {
         if( MyDebug.LOG )
             Log.d(TAG, "    exif orientation string: " + exif_orientation_s);
         boolean needs_tf = false;
+        boolean flip_horizontal = false;
         int exif_orientation = 0;
         // see http://jpegclub.org/exif_orientation.html
         // and http://stackoverflow.com/questions/20478765/how-to-get-the-correct-orientation-of-the-image-selected-from-the-default-image
@@ -187,6 +188,14 @@ public class ImageUtils {
                 needs_tf = true;
                 exif_orientation = 270;
                 break;
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL:
+            case ExifInterface.ORIENTATION_TRANSPOSE:
+            case ExifInterface.ORIENTATION_TRANSVERSE:
+                needs_tf = true;
+                flip_horizontal = true;
+                exif_orientation = exif.getRotationDegrees();
+                break;
             default:
                 // just leave unchanged for now
                 if( MyDebug.LOG )
@@ -200,7 +209,14 @@ public class ImageUtils {
             if( MyDebug.LOG )
                 Log.d(TAG, "    need to rotate bitmap due to exif orientation tag");
             Matrix m = new Matrix();
-            m.setRotate(exif_orientation, bitmap.getWidth() * 0.5f, bitmap.getHeight() * 0.5f);
+            if( flip_horizontal ) {
+                // AndroidX defines mirrored orientations as horizontal flip, then rotation.
+                m.setScale(-1.0f, 1.0f);
+                m.postRotate(exif_orientation);
+            }
+            else {
+                m.setRotate(exif_orientation, bitmap.getWidth() * 0.5f, bitmap.getHeight() * 0.5f);
+            }
             Bitmap rotated_bitmap = Bitmap.createBitmap(bitmap, 0, 0,bitmap.getWidth(), bitmap.getHeight(), m, true);
             if( rotated_bitmap != bitmap ) {
                 bitmap.recycle();
