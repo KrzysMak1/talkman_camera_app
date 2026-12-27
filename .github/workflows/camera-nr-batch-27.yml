@@ -1,0 +1,98 @@
+name: Camera NR batch contract SDK qualification
+"on":
+  push:
+    branches:
+      - dot/qa/camera-nr-batch-27
+permissions:
+  contents: read
+jobs:
+  sdk:
+    if: github.repository == 'KrzysMak1/talkman_camera_app' && github.ref == 'refs/heads/dot/qa/camera-nr-batch-27'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact pushed revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # official v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the QA branch contains only the reviewed candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 6b74e1c674360040883cdc39227d837cf5c4c305
+          expected="$(cat <<'PATHS' | LC_ALL=C sort
+          .github/workflows/camera-nr-batch-27.yml
+          app/src/main/java/net/sourceforge/opencamera/ImageSaver.java
+          tools/tests/test_lumia_nr_batch_contract.py
+          PATHS
+          )"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git hash-object app/src/main/java/net/sourceforge/opencamera/ImageSaver.java)" = 1ad2575ed4a70bf9837864b38f46fe021b5e39f6
+          test "$(git hash-object tools/tests/test_lumia_nr_batch_contract.py)" = 96cb4d48ffbba09959c58115472c19d731682d0d
+          test "$(git hash-object app/build.gradle)" = e88ead2dc9eac3cc32fef5123bcaec03343d0234
+          test "$(git hash-object build.gradle)" = 2f6dfa9adfe1e1b6808de4360bee18bfe4741a80
+          test "$(git hash-object gradle/wrapper/gradle-wrapper.properties)" = a7710a58d9a6ee7233c099ff8e19ed65d493420b
+          grep -Fx 'distributionUrl=https\://services.gradle.org/distributions/gradle-8.13-bin.zip' gradle/wrapper/gradle-wrapper.properties
+          test -z "$(git status --porcelain --untracked-files=no)"
+          git rev-parse HEAD HEAD^{tree}
+      - name: Build unsigned release and run local unit tests using public SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          javac -version
+          test "$(javac -version 2>&1 | cut -d. -f1)" = 'javac 17'
+          test -f "$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
+          test -x "$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt2"
+          test -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          grep '^Pkg.Revision=' "$ANDROID_SDK_ROOT/platforms/android-36/source.properties"
+          # Same distribution as the pinned project wrapper, independently verified.
+          zip="$RUNNER_TEMP/gradle-8.13-bin.zip"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            'https://services.gradle.org/distributions/gradle-8.13-bin.zip' --output "$zip"
+          printf '%s  %s\n' 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78 "$zip" | sha256sum --check --strict
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-user-home"
+          gradle="$RUNNER_TEMP/gradle-8.13/bin/gradle"
+          "$gradle" --version
+          # Verify the actual project has the compile-only instrumentation task,
+          # and do not run it if packaging/signing/device actions are in its graph.
+          task_graph="$RUNNER_TEMP/nr-batch-instrumentation-task-graph.txt"
+          "$gradle" --no-daemon --no-build-cache --console=plain --dry-run \
+            :app:compileDebugAndroidTestJavaWithJavac > "$task_graph"
+          grep -Fx ':app:compileDebugAndroidTestJavaWithJavac SKIPPED' "$task_graph"
+          if grep -Ei '^(:[^: ]+)*:(validateSigning[A-Za-z]*|write[A-Za-z]*Signing[A-Za-z]*|sign[A-Za-z]*|package(Debug|Release)(AndroidTest)?|assemble(Debug|Release)(AndroidTest)?|install[A-Za-z]*|connected[A-Za-z]*|device[A-Za-z]*|bundle(Debug|Release)(AndroidTest)?) SKIPPED$' "$task_graph"; then
+            echo 'Unexpected packaging/signing/device task in instrumentation compile graph' >&2
+            exit 1
+          fi
+          "$gradle" --no-daemon --no-build-cache --console=plain :app:assembleRelease :app:testDebugUnitTest :app:compileDebugAndroidTestJavaWithJavac
+          test -n "$(find app/build/intermediates/javac -type f -path '*debugAndroidTest*' -name LumiaNrDecodeInstrumentedTest.class -print -quit)"
+          python3 -B tools/tests/test_lumia_nr_batch_contract.py
+          python3 -B tools/tests/test_lumia_nr_decode.py
+
+          test -z "$(git status --porcelain --untracked-files=no)"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          unzip -tq "$apk"
+          if "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify "$apk"; then
+            echo 'Unexpected signature: this QA build must not be signed' >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          reports=glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')
+          assert reports, 'No unit test reports'
+          totals={k:0 for k in ('tests','failures','errors','skipped')}
+          for p in reports:
+              root=ET.parse(p).getroot()
+              for k in totals: totals[k]+=int(root.attrib.get(k,0))
+          assert totals['tests']-totals['skipped']>0
+          assert totals['failures']==totals['errors']==0
+          print('Unit test counts:',totals)
+          PY
+          echo 'Unsigned SDK build, unit tests, host source binding and instrumentation Java compile completed; instrumentation not executed (no publication)'

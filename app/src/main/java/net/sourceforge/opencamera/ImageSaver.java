@@ -1383,6 +1383,10 @@ public class ImageSaver extends Thread {
                             sub_jpeg_list.add(request.jpeg_images.get(j));
                         }
                         bitmaps = ImageUtils.loadBitmaps(sub_jpeg_list, -1, inSampleSize);
+                        if (bitmaps == null) {
+                            main_activity.savingImage(false);
+                            return false;
+                        }
                         if( MyDebug.LOG )
                             Log.d(TAG, "length of bitmaps list is now: " + bitmaps.size());
                         bitmap0 = bitmaps.get(0);
@@ -1450,6 +1454,11 @@ public class ImageSaver extends Thread {
                                     sub_jpeg_list.add(request.jpeg_images.get(j));
                                 }
                                 List<Bitmap> new_bitmaps = ImageUtils.loadBitmaps(sub_jpeg_list, -1, inSampleSize);
+                                if (new_bitmaps == null) {
+                                    avg_data.destroy();
+                                    main_activity.savingImage(false);
+                                    return false;
+                                }
                                 bitmaps.addAll(new_bitmaps);
                                 if( MyDebug.LOG )
                                     Log.d(TAG, "length of bitmaps list is now: " + bitmaps.size());
