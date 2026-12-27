@@ -861,6 +861,31 @@ public final class LumiaWindowsArc {
     private static byte[] softwareJpeg(FileDescriptor out, int width, int height, Rect win, int tw, int th,
                                        long offset, String fast, long capture, String render) throws Exception {
         long started = stageStart(fast);
+        // Same full-width samples/stride, without reading the unused vertical rows.
+        // Keep this separate experiment in the ordinary rear software fast path.
+        if ("2".equals(fast) && "ARC".equals(render) &&
+                flag("persist.debug.lumia.arc_pack_vertical") && width == 5344 && height == 3744 &&
+                LumiaArcVerticalCrop.eligible(width,height,win.left,win.top,win.width(),win.height(),offset)) {
+            try {
+                // The old full-frame read requires the complete service output.
+                // eligible() already establishes checked long end arithmetic.
+                long fullBytes = (long)width * height * 3 / 2;
+                if (Os.fstat(out).st_size < offset + fullBytes)
+                    throw new IllegalStateException("short NV12");
+                byte[] packed = LumiaArcVerticalCrop.read(
+                        (dst, at, count, position) -> Os.pread(out, dst, at, count, position),
+                        width,height,win.left,win.top,win.width(),win.height(),offset);
+                stage(started, capture, render, "pread_crop");
+                started = stageStart(fast);
+                LumiaArcJpeg.swapCrop(packed, width, win.height(), 0, 0, width, win.height());
+                stage(started, capture, render, "uv_swap");
+                YuvImage yuv = new YuvImage(packed, ImageFormat.NV21, width, win.height(), null);
+                return jpegFor(yuv, new Rect(0,0,width,win.height()), tw, th, fast, capture, render);
+            } catch (Exception e) {
+                Log.w(TAG, "ARC_APP_CROP_PACK_FALLBACK capture=" + capture + " render=" + render, e);
+                started = stageStart(fast);
+            }
+        }
         int outBytes = width * height * 3 / 2;
         byte[] nv = new byte[outBytes];
         int done = 0;
@@ -1290,22 +1315,49 @@ public final class LumiaWindowsArc {
         return null;
     }
 
+    // Initial capacity only: ByteArrayOutputStream still grows as needed.
+    private static int jpegInitialCapacity(int width, int height) {
+        return (int) Math.min(8L << 20, Math.max(64L << 10, (long) width * height / 2));
+    }
+
+    private static final class ArcJpegBuffer extends ByteArrayOutputStream {
+        ArcJpegBuffer(int capacity) { super(capacity); }
+
+        // Encoding has completed; consume only the live prefix synchronously.
+        android.graphics.Bitmap decode() {
+            return BitmapFactory.decodeByteArray(buf, 0, count);
+        }
+    }
+
     /** JPEG of the window, scaled to the target size when it differs. */
     private static byte[] jpegFor(YuvImage yuv, Rect win, int tw, int th, String fast,
                                   long capture, String render) throws Exception {
         long started = stageStart(fast);
-        ByteArrayOutputStream encoded = new ByteArrayOutputStream(8 << 20);
+        // Even NV21 crops cannot be rounded by YuvImage into an unscaled window.
+        boolean compact = "2".equals(fast) && "ARC".equals(render)
+                && ((win.left | win.top | win.width() | win.height()) & 1) == 0
+                && (win.width() != tw || win.height() != th);
+        ByteArrayOutputStream encoded = compact
+                ? new ArcJpegBuffer(jpegInitialCapacity(win.width(), win.height()))
+                : new ByteArrayOutputStream(8 << 20);
         if (!yuv.compressToJpeg(win, 95, encoded)) throw new IllegalStateException("encode");
         stage(started, capture, render, "yuv_jpeg");
         if (win.width() == tw && win.height() == th) return encoded.toByteArray();
         started = stageStart(fast);
-        byte[] full = encoded.toByteArray();
-        android.graphics.Bitmap b = BitmapFactory.decodeByteArray(full, 0, full.length);
+        android.graphics.Bitmap b;
+        if (compact) {
+            b = ((ArcJpegBuffer) encoded).decode();
+        } else {
+            byte[] full = encoded.toByteArray();
+            b = BitmapFactory.decodeByteArray(full, 0, full.length);
+        }
         android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(b, tw, th, true);
         b.recycle();
         stage(started, capture, render, "decode_scale");
         started = stageStart(fast);
-        ByteArrayOutputStream out = new ByteArrayOutputStream(8 << 20);
+        ByteArrayOutputStream out = compact
+                ? new ByteArrayOutputStream(jpegInitialCapacity(tw, th))
+                : new ByteArrayOutputStream(8 << 20);
         try {
             if (!scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, out))
                 throw new IllegalStateException("encode scaled");
