@@ -1,6 +1,6 @@
 # Owner-local exact camera app build and source-level SDK verification
 
-This helper qualifies eight exact reviewed application source pins.
+This helper qualifies nine exact reviewed application source pins.
 The default remains **App #29**; select App #31 explicitly to include its
 optional coherent preview ISO/exposure overlay, or App #35 for its integrated
 optional manual exposure seed and ordinary FPS menu qualification, or App #40
@@ -9,7 +9,8 @@ histogram instrumentation source, or App #42 for the optional owner-only
 read-only tap AF/AE observation test source, or App #45 for its integrated
 normal JPEG provider-return timing diagnostic and stock NR row-cache optimization,
 or App #47 for its additional identity-gated stock NR first-pair input cache sharing,
-or App #49 for its final stock NR median horizontal sample reuse.
+or App #49 for its final stock NR median horizontal sample reuse, or App #52
+for its bounded optional Living/Rich JPEG XMP assembly and owner timing A/B tooling.
 The labels are fixed choices,
 not arbitrary branches or Git refs.
 
@@ -23,8 +24,9 @@ not arbitrary branches or Git refs.
 | `45` | `0050be77a6c1f99fc7cdd04d0e1561687d011438` | `063c34dd287495b06de610e8a2111946acbf6f79` |
 | `47` | `f4359e10572236d95fd41d7c999d458d402641a3` | `0bb6e1626b9dd0687af23a12f202512d62cada42` |
 | `49` | `32d54aed240965ede4e2bb101608b0ee0257d967` | `89f625186523eb747d53d1427cc3a2fd1b8fbc40` |
+| `52` | `3eafac5bb51240c4ec9fb8d02eff2b595cd52b08` | `c1b2757606c6ea2f6922390850b27bdaf9e47486` |
 
-All eight reviewed pins have identical manifest, SDK/Gradle configuration and
+All nine reviewed pins have identical manifest, SDK/Gradle configuration and
 wrapper bytes:
 - Application ID `org.lineageos.lumiacamera`, manifest versionCode 9674,
   minSdk 24, compileSdk/targetSdk 36.
@@ -132,6 +134,18 @@ As with other pins, use this separate newer helper; the exact #49 source
 checkout retains its previous helper. Do not edit that checkout or bypass
 any source/SDK/task-plan check.
 
+For App #52 (including the existing #51 owner A/B timing tool and the
+bounded optional Living/Rich XMP assembly), explicitly select its exact
+immutable pin with this newer helper:
+
+```sh
+git worktree add --detach /your/path/talkman-camera-app52 3eafac5bb51240c4ec9fb8d02eff2b595cd52b08
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app52 --source 52
+```
+
+As with other pins, use this separate newer helper; the exact #52 checkout
+retains its previous helper. Do not edit that checkout or bypass checks.
+
 The default is **check-only**: exact HEAD/tree, clean worktree, tracked
 build config/wrapper bytes, no skip-worktree/assume-unchanged entries,
 SDK package presence/version, JDK17. It never invokes Gradle, signs or
@@ -236,6 +250,22 @@ owner-requested production compile still qualifies only the unsigned
 artifact and compile-only test sources; deliberate instrumentation/manual
 owner observation requires a separately qualified workflow. This helper
 does not extend any runtime or signing permissions.
+
+For App #52, keep its explicit selection as well:
+
+```sh
+python /your/path/helper-checkout/tools/sdk-qualify/qualify.py --repo /your/path/talkman-camera-app52 --source 52 --build
+```
+
+The optional metadata assembly has neutral valid-JPEG host byte-equivalence
+and a modeled avoided output copy ([test notes](../opc-metadata-copy/README.md));
+it does not enable Living/Rich modes or change stock rendering and is not
+measured Android latency. The owner-only numeric A/B timing tool
+([test notes](../capture-latency/README.md)) summarizes isolated manually
+entered app stages, not physical preview or durable-file completion.
+Existing NR host/model qualification limits and separate owner instrumentation
+requirements remain unchanged. No runtime, signing or installation permission
+is added.
 
 The existing compile-only Android test task includes
 `LumiaHistogramHighCodeInstrumentedTest` on #40; instrumentation execution
