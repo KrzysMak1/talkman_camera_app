@@ -861,6 +861,31 @@ public final class LumiaWindowsArc {
     private static byte[] softwareJpeg(FileDescriptor out, int width, int height, Rect win, int tw, int th,
                                        long offset, String fast, long capture, String render) throws Exception {
         long started = stageStart(fast);
+        // Same full-width samples/stride, without reading the unused vertical rows.
+        // Keep this separate experiment in the ordinary rear software fast path.
+        if ("2".equals(fast) && "ARC".equals(render) &&
+                flag("persist.debug.lumia.arc_pack_vertical") && width == 5344 && height == 3744 &&
+                LumiaArcVerticalCrop.eligible(width,height,win.left,win.top,win.width(),win.height(),offset)) {
+            try {
+                // The old full-frame read requires the complete service output.
+                // eligible() already establishes checked long end arithmetic.
+                long fullBytes = (long)width * height * 3 / 2;
+                if (Os.fstat(out).st_size < offset + fullBytes)
+                    throw new IllegalStateException("short NV12");
+                byte[] packed = LumiaArcVerticalCrop.read(
+                        (dst, at, count, position) -> Os.pread(out, dst, at, count, position),
+                        width,height,win.left,win.top,win.width(),win.height(),offset);
+                stage(started, capture, render, "pread_crop");
+                started = stageStart(fast);
+                LumiaArcJpeg.swapCrop(packed, width, win.height(), 0, 0, width, win.height());
+                stage(started, capture, render, "uv_swap");
+                YuvImage yuv = new YuvImage(packed, ImageFormat.NV21, width, win.height(), null);
+                return jpegFor(yuv, new Rect(0,0,width,win.height()), tw, th, fast, capture, render);
+            } catch (Exception e) {
+                Log.w(TAG, "ARC_APP_CROP_PACK_FALLBACK capture=" + capture + " render=" + render, e);
+                started = stageStart(fast);
+            }
+        }
         int outBytes = width * height * 3 / 2;
         byte[] nv = new byte[outBytes];
         int done = 0;
