@@ -85,4 +85,44 @@ public final class LumiaNrDecodeInstrumentedTest {
             }
         }
     }
+
+    @Test public void actualAndroidMixedDecodeOptions() throws Exception {
+        List<byte[]> images=new ArrayList<>();
+        List<byte[]> hashes=new ArrayList<>();
+        int[][] sizes={{256,192},{321,241},{128,96},{257,193}};
+        for(int i=0;i<sizes.length;i++) {
+            byte[] source=jpeg(sizes[i][0],sizes[i][1],i);
+            images.add(source);
+            hashes.add(digest(source));
+        }
+        // Ordinary heterogeneous inputs, each supported mutability mode and sampling.
+        for(int sample:new int[]{1,2}) for(int mutableId:new int[]{-1,2,-2}) {
+            List<Bitmap> parallel=ImageUtils.loadBitmaps(images,mutableId,sample);
+            assertNotNull(parallel);
+            try {
+                assertEquals(images.size(),parallel.size());
+                for(int i=0;i<images.size();i++) {
+                    boolean mutable=(i==mutableId || mutableId==-2);
+                    Bitmap a=parallel.get(i);
+                    Bitmap b=ImageUtils.loadBitmap(images.get(i),mutable,sample);
+                    assertNotNull(b);
+                    try {
+                        assertNotNull(a);
+                        assertEquals(a.getWidth(),b.getWidth());
+                        assertEquals(a.getHeight(),b.getHeight());
+                        assertEquals(a.getDensity(),b.getDensity());
+                        assertEquals(a.getConfig(),b.getConfig());
+                        assertEquals(mutable,a.isMutable());
+                        assertEquals(a.isMutable(),b.isMutable());
+                        assertArrayEquals(pixels(a),pixels(b));
+                        assertArrayEquals(hashes.get(i),digest(images.get(i)));
+                    } finally {
+                        b.recycle();
+                    }
+                }
+            } finally {
+                for(Bitmap bitmap:parallel) if(bitmap!=null) bitmap.recycle();
+            }
+        }
+    }
 }
