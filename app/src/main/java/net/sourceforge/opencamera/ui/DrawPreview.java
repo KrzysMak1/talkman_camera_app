@@ -2,6 +2,7 @@ package net.sourceforge.opencamera.ui;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.text.DateFormat;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
@@ -23,6 +24,9 @@ import net.sourceforge.opencamera.PreferenceKeys;
 import net.sourceforge.opencamera.preview.ApplicationInterface;
 import net.sourceforge.opencamera.R;
 import net.sourceforge.opencamera.cameracontroller.CameraController;
+import net.sourceforge.opencamera.cameracontroller.CameraController2;
+import net.sourceforge.opencamera.cameracontroller.LumiaPreviewExposure;
+import net.sourceforge.opencamera.preview.LumiaHistogramHighCode;
 import net.sourceforge.opencamera.lumiaui.Epx;
 import net.sourceforge.opencamera.preview.Preview;
 
@@ -49,6 +53,7 @@ import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.util.Log;
 import android.util.Pair;
@@ -120,6 +125,7 @@ public class DrawPreview {
     private Bitmap ghost_selected_image_bitmap;
     private int ghost_image_alpha;
     private boolean want_histogram;
+    private Paint highCodePaint;
     private Preview.HistogramType histogram_type;
     private boolean want_zebra_stripes;
     private int zebra_stripes_threshold;
@@ -228,6 +234,18 @@ public class DrawPreview {
     private long last_camera_id_time;
 
     private String iso_exposure_string;
+    private WeakReference<CameraController2> coherentDisplayController;
+    private LumiaPreviewExposure displayedCoherentExposure;
+    private long coherentDisplayStartedNs;
+
+    private void clearCoherentDisplay() {
+        if (coherentDisplayController == null) return;
+        coherentDisplayController = null;
+        displayedCoherentExposure = null;
+        coherentDisplayStartedNs = 0L;
+        iso_exposure_string = null;
+        ae_started_scanning_ms = -1;
+    }
     private boolean is_scanning;
     private long last_iso_exposure_time;
 
@@ -1413,7 +1431,44 @@ public class DrawPreview {
         }
         p.setTextSize(16 * scale_font + 0.5f); // Restore text size
 
+        if (camera_controller == null || !show_iso_pref || preview.isVideo()) clearCoherentDisplay();
         if( camera_controller != null && show_iso_pref ) {
+            CameraController2 coherent = !preview.isVideo() && camera_controller instanceof CameraController2 &&
+                    ((CameraController2)camera_controller).isCoherentPreviewExposureEnabled()
+                    ? (CameraController2)camera_controller : null;
+            if (coherent != null) {
+                final long nowNs = SystemClock.elapsedRealtimeNanos();
+                final boolean newCoherentDisplay = coherentDisplayController == null ||
+                        coherentDisplayController.get() != coherent;
+                if (newCoherentDisplay) {
+                    coherentDisplayController = new WeakReference<>(coherent);
+                    coherentDisplayStartedNs = nowNs;
+                    displayedCoherentExposure = null;
+                }
+                LumiaPreviewExposure pair = coherent.getCoherentPreviewExposure(nowNs);
+                // Do not republish a snapshot from before entering this still display mode.
+                if (pair != null && !pair.receivedAfter(coherentDisplayStartedNs)) pair = null;
+                final boolean coherentGenerationChanged = pair != null && displayedCoherentExposure != null &&
+                        pair.generation != displayedCoherentExposure.generation;
+                final boolean displayedCoherentExpired = displayedCoherentExposure != null &&
+                        !displayedCoherentExposure.fresh(nowNs);
+                // A previous display/session or gap cannot donate scanning duration.
+                if (newCoherentDisplay || pair == null || coherentGenerationChanged || displayedCoherentExpired)
+                    ae_started_scanning_ms = -1;
+                if (newCoherentDisplay || iso_exposure_string == null ||
+                        (pair == null && displayedCoherentExposure != null) ||
+                        (pair != null && displayedCoherentExposure == null) ||
+                        coherentGenerationChanged || displayedCoherentExpired ||
+                        time_ms > last_iso_exposure_time + 500) {
+                    displayedCoherentExposure = pair;
+                    iso_exposure_string = pair == null ? "" : preview.getISOString(pair.iso) +
+                            " " + preview.getExposureTimeString(pair.exposureNs);
+                    is_scanning = pair != null && pair.scanning &&
+                            "auto".equals(sharedPreferences.getString(PreferenceKeys.ISOPreferenceKey, CameraController.ISO_DEFAULT));
+                    last_iso_exposure_time = time_ms;
+                }
+            } else {
+            clearCoherentDisplay();
             if( iso_exposure_string == null || time_ms > last_iso_exposure_time + 500 ) {
                 iso_exposure_string = "";
                 if( camera_controller.captureResultHasIso() ) {
@@ -1452,6 +1507,7 @@ public class DrawPreview {
                 }
 
                 last_iso_exposure_time = time_ms;
+            }
             }
 
             if( !iso_exposure_string.isEmpty() ) {
@@ -1826,10 +1882,27 @@ public class DrawPreview {
                     else {
                         p.setColor(Color.argb(192, 255, 255, 255));
                         drawHistogramChannel(canvas, histogram, max);
+                        LumiaHistogramHighCode highCode = preview.getHistogramHighCode(histogram);
+                        if (highCode != null) drawHistogramHighCode(canvas, highCode);
                     }
                 }
             }
         }
+    }
+
+    /** Experimental numeric preview-luminance cue, entirely inside the existing chart. */
+    private void drawHistogramHighCode(Canvas canvas, LumiaHistogramHighCode value) {
+        if (highCodePaint == null) highCodePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final float pad = icon_dest.height() * 0.05f;
+        highCodePaint.setTextSize(icon_dest.height() * 0.22f);
+        float left = icon_dest.left + pad;
+        float baseline = icon_dest.top + pad - highCodePaint.ascent();
+        float right = left + highCodePaint.measureText(value.label) + pad;
+        if (right > icon_dest.right || baseline + highCodePaint.descent() + pad > icon_dest.bottom) return;
+        highCodePaint.setColor(Color.BLACK);
+        canvas.drawRect(icon_dest.left, icon_dest.top, right, baseline + highCodePaint.descent() + pad, highCodePaint);
+        highCodePaint.setColor(value.warning ? Color.rgb(255, 110, 110) : Color.WHITE);
+        canvas.drawText(value.label, left, baseline, highCodePaint);
     }
 
     /** Draws histogram for a single color channel.

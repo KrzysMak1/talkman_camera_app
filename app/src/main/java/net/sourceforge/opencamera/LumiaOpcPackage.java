@@ -128,6 +128,12 @@ public final class LumiaOpcPackage {
         String packet = "<?xpacket begin=\"﻿\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
                 + "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">" + desc + "</rdf:RDF></x:xmpmeta>\n<?xpacket end='w'?>";
         byte[] payload = concat(ns, packet.getBytes(StandardCharsets.UTF_8));
+        // For ordinary APP1 output, the exact length is already known.
+        // Keep the existing stream path for geometry/size outside this scope.
+        long outputLength = (long) jpeg.length + payload.length + 4;
+        if (insertAt >= 0 && insertAt <= jpeg.length && payload.length <= 65533
+                && outputLength <= Integer.MAX_VALUE)
+            return assembleSegment(jpeg, insertAt, insertAt, 0xe1, payload, (int) outputLength);
         ByteArrayOutputStream o = new ByteArrayOutputStream(jpeg.length + payload.length + 4);
         o.write(jpeg, 0, insertAt);
         o.write(0xff); o.write(0xe1); o.write((payload.length + 2) >> 8); o.write((payload.length + 2) & 0xff);
@@ -145,6 +151,14 @@ public final class LumiaOpcPackage {
         byte[] r = new byte[a.length + b.length]; System.arraycopy(a, 0, r, 0, a.length); System.arraycopy(b, 0, r, a.length, b.length); return r;
     }
     private static byte[] replaceSegment(byte[] jpeg, int at, int oldLen, int marker, byte[] payload) {
+        // Keep the original stream fallback, including its legacy capacity
+        // arithmetic, whenever the ordinary replacement bounds are not known.
+        long restOffset = (long) at + 2 + oldLen;
+        long legacyCapacity = (long) jpeg.length + payload.length;
+        long outputLength = (long) at + 4 + payload.length + jpeg.length - restOffset;
+        if (at >= 0 && oldLen >= 2 && restOffset <= jpeg.length && payload.length <= 65533
+                && legacyCapacity <= Integer.MAX_VALUE && outputLength <= Integer.MAX_VALUE)
+            return assembleSegment(jpeg, at, (int) restOffset, marker, payload, (int) outputLength);
         ByteArrayOutputStream o = new ByteArrayOutputStream(jpeg.length + payload.length);
         o.write(jpeg, 0, at);
         o.write(0xff); o.write(marker); o.write((payload.length + 2) >> 8); o.write((payload.length + 2) & 0xff);
@@ -152,6 +166,20 @@ public final class LumiaOpcPackage {
         int rest = at + 2 + oldLen;
         o.write(jpeg, rest, jpeg.length - rest);
         return o.toByteArray();
+    }
+
+    private static byte[] assembleSegment(byte[] jpeg, int at, int rest, int marker,
+                                          byte[] payload, int outputLength) {
+        byte[] out = new byte[outputLength];
+        System.arraycopy(jpeg, 0, out, 0, at);
+        out[at] = (byte) 0xff;
+        out[at + 1] = (byte) marker;
+        int segmentLength = payload.length + 2;
+        out[at + 2] = (byte) (segmentLength >> 8);
+        out[at + 3] = (byte) segmentLength;
+        System.arraycopy(payload, 0, out, at + 4, payload.length);
+        System.arraycopy(jpeg, rest, out, at + 4 + payload.length, jpeg.length - rest);
+        return out;
     }
 
     /** Location of one stored (or deflated) part inside a Living Image file. */

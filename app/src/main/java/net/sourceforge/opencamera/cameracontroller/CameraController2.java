@@ -2,6 +2,7 @@ package net.sourceforge.opencamera.cameracontroller;
 
 import net.sourceforge.opencamera.HDRProcessor;
 import net.sourceforge.opencamera.LumiaWindowsArc;
+import net.sourceforge.opencamera.LumiaNrMotion;
 import net.sourceforge.opencamera.MyDebug;
 import net.sourceforge.opencamera.PreferenceKeys;
 
@@ -58,6 +59,7 @@ import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 import androidx.annotation.NonNull;
@@ -80,6 +82,136 @@ public class CameraController2 extends CameraController {
 
     private final Context context;
     private final boolean strict_manual_focus_metadata;
+    // Shared result collector, with independent display and manual-seed opt-ins.
+    private final boolean coherentExposureOverlay;
+    private final boolean coherentExposureDisplay;
+    private final boolean manualExposureSeed;
+    private final boolean strictOrdinaryVideoFpsListing;
+    private volatile LumiaPreviewExposure coherentPreviewExposure;
+    // Separate eligibility for the user-triggered Auto->Manual action.
+    private LumiaPreviewExposure manualSeedPreviewExposure; // background_camera_lock
+    private long lastCoherentPreviewFrame = -1; // background_camera_lock
+    private long lastCoherentPreviewSensorNs; // background_camera_lock
+    private long coherentPreviewGeneration; // background_camera_lock
+
+    private void clearCoherentPreviewExposure() {
+        if (!coherentExposureOverlay) return;
+        coherentPreviewExposure = null;
+        manualSeedPreviewExposure = null;
+        lastCoherentPreviewFrame = -1;
+        lastCoherentPreviewSensorNs = 0;
+        coherentPreviewGeneration++;
+    }
+
+    /** Display-only choice; never feeds existing capture/AE/ARC state. */
+    public boolean isCoherentPreviewExposureEnabled() {
+        return coherentExposureDisplay && "0".equals(cameraIdS) &&
+                sessionType == SessionType.SESSIONTYPE_NORMAL && !previewIsVideoMode &&
+                !LumiaWindowsArc.enabled(context);
+    }
+
+    public LumiaPreviewExposure getCoherentPreviewExposure(long nowNs) {
+        LumiaPreviewExposure snapshot = coherentPreviewExposure;
+        return snapshot != null && snapshot.fresh(nowNs) ? snapshot : null;
+    }
+    /** Only the explicit stock Auto -> generic Manual UI action may use this. */
+    public boolean isManualExposureSeedEnabled() {
+        return manualExposureSeed && "0".equals(cameraIdS) &&
+                sessionType == SessionType.SESSIONTYPE_NORMAL && !previewIsVideoMode &&
+                "flash_off".equals(camera_settings.flash_value) &&
+                !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                !LumiaWindowsArc.enabled(context);
+    }
+
+    /** Return the actual fresh pair only if the existing manual request path
+     * is advertised. No preference write, request mutation or clamping here. */
+    public LumiaPreviewExposure getManualExposureSeed(long nowNs) {
+        synchronized (background_camera_lock) {
+            if (!isManualExposureSeedEnabled() || camera_settings.has_iso ||
+                    captureSession == null || characteristics == null)
+                return null;
+            LumiaPreviewExposure pair = manualSeedPreviewExposure;
+            if (pair == null || !pair.fresh(nowNs))
+                return null;
+            try {
+                int[] caps = characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+                int[] modes = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES);
+                boolean manual = false, aeOff = false;
+                if (caps != null) for (int cap:caps)
+                    if (cap == CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) manual = true;
+                if (modes != null) for (int mode:modes)
+                    if (mode == CameraMetadata.CONTROL_AE_MODE_OFF) aeOff = true;
+                List<CaptureRequest.Key<?>> keys = characteristics.getAvailableCaptureRequestKeys();
+                boolean requestKeys = keys != null &&
+                        keys.contains(CaptureRequest.CONTROL_AE_MODE) &&
+                        keys.contains(CaptureRequest.SENSOR_SENSITIVITY) &&
+                        keys.contains(CaptureRequest.SENSOR_EXPOSURE_TIME) &&
+                        keys.contains(CaptureRequest.SENSOR_FRAME_DURATION) &&
+                        keys.contains(CaptureRequest.FLASH_MODE);
+                Range<Integer> iso = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+                Range<Long> exposure = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+                if (iso == null || exposure == null)
+                    return null;
+                return LumiaManualExposureSeed.qualifies(manual, aeOff, requestKeys,
+                        iso.getLower(), iso.getUpper(), exposure.getLower(), exposure.getUpper(),
+                        pair, SystemClock.elapsedRealtimeNanos()) ? pair : null;
+            } catch (RuntimeException e) {
+                // Incomplete or inconsistent vendor metadata cannot seed manual exposure.
+                return null;
+            }
+        }
+    }
+
+    /** Recheck the UI seed immediately before the existing preference action. */
+    public boolean isManualExposureSeedCurrent(LumiaPreviewExposure pair, long nowNs) {
+        synchronized (background_camera_lock) {
+            return pair != null && isManualExposureSeedEnabled() && !camera_settings.has_iso &&
+                    captureSession != null && manualSeedPreviewExposure != null &&
+                    manualSeedPreviewExposure.generation == coherentPreviewGeneration &&
+                    manualSeedPreviewExposure.fresh(nowNs) &&
+                    pair.generation == coherentPreviewGeneration && pair.fresh(nowNs);
+        }
+    }
+
+    /** Optional settings-menu evidence, not a promise of recording throughput. */
+    public boolean isStrictOrdinaryVideoFpsListingEnabled() {
+        return strictOrdinaryVideoFpsListing && "0".equals(cameraIdS) &&
+                cameraIdSPhysical == null && sessionType == SessionType.SESSIONTYPE_NORMAL &&
+                !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                !LumiaWindowsArc.enabled(context);
+    }
+
+    /** At least one existing ordinary recorder size and a real AE range ending
+     * at the explicit menu target must agree with the reported minimum duration. */
+    public boolean supportsAdvertisedOrdinaryVideoRate(int fps, List<CameraController.Size> ordinarySizes) {
+        if (!isStrictOrdinaryVideoFpsListingEnabled() || characteristics == null || ordinarySizes == null)
+            return false;
+        try {
+            Range<Integer>[] ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+            StreamConfigurationMap configs = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            if (ranges == null || configs == null)
+                return false;
+            android.util.Size[] recorderSizes = configs.getOutputSizes(MediaRecorder.class);
+            if (recorderSizes == null)
+                return false;
+            for (CameraController.Size size : ordinarySizes) {
+                for (android.util.Size recorderSize : recorderSizes) {
+                    if (size.width != recorderSize.getWidth() || size.height != recorderSize.getHeight())
+                        continue;
+                    long duration = configs.getOutputMinFrameDuration(MediaRecorder.class, recorderSize);
+                    for (Range<Integer> range : ranges) {
+                        if (LumiaVideoFpsListing.qualifies(fps, range.getLower(), range.getUpper(), duration))
+                            return true;
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // Incomplete recorder metadata cannot qualify an explicit listing.
+            return false;
+        }
+        return false;
+    }
+
     private boolean focus_distance_request_permitted = true;
 
     boolean permitsFocusDistanceRequest() {
@@ -253,6 +385,13 @@ public class CameraController2 extends CameraController {
     private float focus_bracketing_target_distance = 0.0f;
     private boolean focus_bracketing_add_infinity = false;
     // for BURSTTYPE_NORMAL:
+    // Optional live device movement observer from Preview, not camera state.
+    private volatile LumiaNrMotion lumiaNrMotion;
+
+    public void setLumiaNrMotion(LumiaNrMotion motion) {
+        this.lumiaNrMotion = motion;
+    }
+
     private boolean burst_for_noise_reduction; // chooses number of burst images and other settings for Open Camera's noise reduction (NR) photo mode
     private boolean noise_reduction_low_light; // if burst_for_noise_reduction==true, whether to optimise for low light scenes
     private int burst_requested_n_images; // if burst_for_noise_reduction==false, this gives the number of images for the burst
@@ -296,6 +435,34 @@ public class CameraController2 extends CameraController {
     private boolean raw_todo; // whether we are still waiting for RAW images
     private boolean done_all_captures; // whether we've received the capture for the image (or all images if a burst)
     //private CaptureRequest pending_request_when_ready;
+    // Optional bounded trace. Access under background_camera_lock, except the image
+    // listener's volatile generation snapshot before Image.close().
+    private volatile LumiaNrExposureTrace lumiaNrExposureTrace;
+    private static final class LumiaNrExposureTrace {
+        final CameraCaptureSession session;
+        final ImageReader reader;
+        final CaptureRequest request, lastRequest;
+        int sequence = -1; // assigned only after successful captureBurst, under lock
+        final LumiaNrExposure pairs;
+        LumiaNrExposureTrace(CameraCaptureSession session, ImageReader reader,
+                             CaptureRequest request, CaptureRequest lastRequest,
+                             int expected) {
+            this.session = session;
+            this.reader = reader;
+            this.request = request;
+            this.lastRequest = lastRequest;
+            this.pairs = new LumiaNrExposure(expected);
+        }
+    }
+
+    private void logNrExposure(LumiaNrExposureTrace trace) {
+        final String report = trace.pairs.summary();
+        if (report != null) {
+            Log.i(TAG, "stock NR applied exposure " + report);
+            lumiaNrExposureTrace = null;
+        }
+    }
+
     private int n_burst; // number of expected (remaining) burst JPEG images in this capture
     private int n_burst_taken; // number of burst JPEG images taken so far in this capture
     private int n_burst_total; // total number of expected burst images in this capture (if known) (same for JPEG and RAW)
@@ -750,6 +917,9 @@ public class CameraController2 extends CameraController {
             }
             if( MyDebug.LOG )
                 Log.d(TAG, "image timestamp: " + image.getTimestamp());
+            final LumiaNrExposureTrace nrTrace = lumiaNrExposureTrace;
+            final long nrImageNs = nrTrace != null && nrTrace.reader == reader
+                    ? image.getTimestamp() : 0L;
             ByteBuffer buffer = image.getPlanes()[0].getBuffer();
             byte [] bytes = new byte[buffer.remaining()];
             if( MyDebug.LOG )
@@ -763,6 +933,13 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "n_burst_taken is now: " + n_burst_taken);
                     Log.d(TAG, "n_burst: " + n_burst);
                     Log.d(TAG, "burst_single_request: " + burst_single_request);
+                }
+                // Stock NR uses one onPictureTaken callback per JPEG, not
+                // the bracketing path's single onBurstPictureTaken callback.
+                if (!burst_single_request && nrTrace != null && nrTrace == lumiaNrExposureTrace &&
+                        nrTrace.reader == reader && nrTrace.session == captureSession) {
+                    if (nrTrace.pairs.image(nrImageNs)) logNrExposure(nrTrace);
+                    else lumiaNrExposureTrace = null;
                 }
                 if( burst_single_request ) {
                     pending_burst_images.add(bytes);
@@ -1882,6 +2059,13 @@ public class CameraController2 extends CameraController {
         }
 
         this.context = context;
+        this.coherentExposureDisplay = "talkman".equals(Build.DEVICE) &&
+                LumiaWindowsArc.flag("persist.debug.lumia.coherent_preview_exposure");
+        this.manualExposureSeed = "talkman".equals(Build.DEVICE) &&
+                LumiaWindowsArc.flag("persist.debug.lumia.manual_preview_seed");
+        this.coherentExposureOverlay = coherentExposureDisplay || manualExposureSeed;
+        this.strictOrdinaryVideoFpsListing = "talkman".equals(Build.DEVICE) &&
+                LumiaWindowsArc.flag("persist.debug.lumia.strict_video_fps_listing");
         // A per-controller snapshot; preferences apply when the camera is reopened.
         this.strict_manual_focus_metadata = android.preference.PreferenceManager
                 .getDefaultSharedPreferences(context)
@@ -2197,10 +2381,12 @@ public class CameraController2 extends CameraController {
      */
     private void closeCaptureSession() {
         synchronized( background_camera_lock ) {
+            lumiaNrExposureTrace = null;
             if( captureSession != null ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "close capture session");
                 captureSession.close();
+                clearCoherentPreviewExposure();
                 captureSession = null;
             }
             if( extensionSession != null ) {
@@ -4953,6 +5139,7 @@ public class CameraController2 extends CameraController {
     }
     
     private void clearPending() {
+        lumiaNrExposureTrace = null;
         if( MyDebug.LOG )
             Log.d(TAG, "clearPending");
         pending_burst_images.clear();
@@ -6406,6 +6593,7 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "camera: " + camera);
                             Log.d(TAG, "previewBuilder: " + previewBuilder);
                         }
+                        clearCoherentPreviewExposure();
                         captureSession = session;
                         extensionSession = eSession;
                         lumiaSession = target;
@@ -6434,6 +6622,7 @@ public class CameraController2 extends CameraController {
                             // we indicate that we failed to start the preview by setting captureSession back to null
                             // this will cause a CameraControllerException to be thrown below (if wait_until_started==true),
                             // or via the on_failed callback (if wait_until_started==false)
+                            clearCoherentPreviewExposure();
                             captureSession = null;
                             extensionSession = null;
                         }
@@ -8258,9 +8447,46 @@ public class CameraController2 extends CameraController {
             if( MyDebug.LOG )
                 Log.d(TAG, "captureBurst");
             net.sourceforge.opencamera.LumiaLivingImage.markShutter();
-            int sequenceId = captureSession.captureBurst(requests, previewCaptureCallback, handler);
+            // Install before submission so an image callback may snapshot the
+            // generation even before captureBurst returns; result matching waits
+            // for the capture lock and the returned sequence id.
+            LumiaNrExposureTrace newNrTrace = null;
+            if (Thread.holdsLock(background_camera_lock) && burst_for_noise_reduction &&
+                    burst_type == BurstType.BURSTTYPE_NORMAL && !burst_single_request &&
+                    n_burst_taken == 0 && n_burst_total == n_burst &&
+                    n_burst >= 2 && n_burst <= 15 && !previewIsVideoMode && !raw_todo &&
+                    !camera_settings.has_iso && "talkman".equals(Build.DEVICE) &&
+                    "0".equals(cameraIdS) && sessionType == SessionType.SESSIONTYPE_NORMAL &&
+                    "flash_off".equals(camera_settings.flash_value) &&
+                    !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                    LumiaWindowsArc.flag("persist.debug.lumia.nr_exposure_trace") &&
+                    !LumiaWindowsArc.enabled(context)) {
+                newNrTrace = new LumiaNrExposureTrace(captureSession, imageReader,
+                        request, last_request, n_burst);
+                lumiaNrExposureTrace = newNrTrace;
+            }
+            int sequenceId;
+            try {
+                sequenceId = captureSession.captureBurst(requests, previewCaptureCallback, handler);
+                if (newNrTrace != null) newNrTrace.sequence = sequenceId;
+            } finally {
+                if (newNrTrace != null && newNrTrace.sequence < 0 &&
+                        lumiaNrExposureTrace == newNrTrace) lumiaNrExposureTrace = null;
+            }
             if( MyDebug.LOG )
                 Log.d(TAG, "sequenceId: " + sequenceId);
+        }
+    }
+
+    /** Best-effort system status, never a local temperature estimate. */
+    private int getNrThermalStatus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
+            return -1;
+        try {
+            PowerManager manager = context.getSystemService(PowerManager.class);
+            return manager != null ? manager.getCurrentThermalStatus() : -1;
+        } catch (RuntimeException e) {
+            return -1;
         }
     }
 
@@ -8277,6 +8503,21 @@ public class CameraController2 extends CameraController {
         CaptureRequest last_request = null;
         boolean ok = true;
         ErrorCallback push_take_picture_error_cb = null;
+
+        // A synchronous system service call must precede the capture lock.
+        // Recheck the complete stock NR scope under the existing lock below.
+        final int nrThermalStatus = !continuing_fast_burst &&
+                burst_type == BurstType.BURSTTYPE_NORMAL && burst_for_noise_reduction &&
+                noise_reduction_low_light && "talkman".equals(Build.DEVICE) &&
+                "0".equals(cameraIdS) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                LumiaWindowsArc.flag("persist.debug.lumia.nr_thermal_cap") &&
+                !previewIsVideoMode && !raw_todo && !camera_settings.has_iso &&
+                sessionType == SessionType.SESSIONTYPE_NORMAL &&
+                "flash_off".equals(camera_settings.flash_value) &&
+                !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                !LumiaWindowsArc.enabled(context) ? getNrThermalStatus() : -1;
+        final long nrThermalSampleNs = nrThermalStatus >= 0
+                ? SystemClock.elapsedRealtimeNanos() : 0L;
 
         synchronized( background_camera_lock ) {
             if( !hasCaptureSession() ) {
@@ -8368,6 +8609,38 @@ public class CameraController2 extends CameraController {
                             if( MyDebug.LOG )
                                 Log.d(TAG, "optimise for dark scene");
                             n_burst = noise_reduction_low_light ? N_IMAGES_NR_DARK_LOW_LIGHT : N_IMAGES_NR_DARK;
+                            final LumiaNrMotion nrMotion = lumiaNrMotion;
+                            // Explicit experiment only for ordinary rear stock JPEG NR Low Light.
+                            // Never change Windows ARC, other modes, exposure or manual settings.
+                            if( nrMotion != null && noise_reduction_low_light &&
+                                    burst_type == BurstType.BURSTTYPE_NORMAL && !continuing_fast_burst &&
+                                    !previewIsVideoMode && !raw_todo && !camera_settings.has_iso &&
+                                    "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS) &&
+                                    sessionType == SessionType.SESSIONTYPE_NORMAL &&
+                                    "flash_off".equals(camera_settings.flash_value) &&
+                                    !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                                    !LumiaWindowsArc.enabled(context) ) {
+                                n_burst = nrMotion.capFrames(n_burst, N_IMAGES_NR_DARK,
+                                        SystemClock.elapsedRealtimeNanos());
+                            }
+                            // Independent explicit opt-in; never extends a motion-capped burst.
+                            if( nrThermalStatus >= 0 && nrThermalSampleNs > 0 &&
+                                    LumiaNrThermal.fresh(nrThermalSampleNs, SystemClock.elapsedRealtimeNanos()) &&
+                                    noise_reduction_low_light &&
+                                    burst_type == BurstType.BURSTTYPE_NORMAL && !continuing_fast_burst &&
+                                    !previewIsVideoMode && !raw_todo && !camera_settings.has_iso &&
+                                    "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS) &&
+                                    sessionType == SessionType.SESSIONTYPE_NORMAL &&
+                                    "flash_off".equals(camera_settings.flash_value) &&
+                                    !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive &&
+                                    !LumiaWindowsArc.enabled(context) ) {
+                                final int capped = LumiaNrThermal.capFrames(n_burst,
+                                        N_IMAGES_NR_DARK, nrThermalStatus);
+                                if (capped < n_burst)
+                                    Log.i(TAG, "stock NR thermal status=" + nrThermalStatus +
+                                            " planned frames=" + n_burst + " capped=" + capped);
+                                n_burst = capped;
+                            }
                             // Versions previous to 1.51 would switch to manual mode and overexpose in bright scenes; however on more modern devices such as Samsung and
                             // Pixels, this means that we lose the benefit of manufacturer algorithms creating a worse result. So we're better off staying in auto mode.
                             // (Even on old versions, we didn't do this for OnePlus devices, due to bug on OnePlus 3T where manual mode can't be set above 800, so this
@@ -9347,6 +9620,13 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureFailed(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull CaptureFailure failure) {
+            if (lumiaNrExposureTrace != null) {
+                synchronized (background_camera_lock) {
+                    LumiaNrExposureTrace trace = lumiaNrExposureTrace;
+                    if (trace != null && trace.session == session && trace.sequence == failure.getSequenceId())
+                        lumiaNrExposureTrace = null;
+                }
+            }
             if (lumiaFlashTrace && request == lumiaPrecaptureStart) {
                 Log.w(TAG, "LUMIA_FLASH_START_FAILED frame=" + failure.getFrameNumber()
                         + " reason=" + failure.getReason() + " seq=" + failure.getSequenceId());
@@ -9362,6 +9642,13 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureSequenceAborted(@NonNull CameraCaptureSession session, int sequenceId) {
+            if (lumiaNrExposureTrace != null) {
+                synchronized (background_camera_lock) {
+                    LumiaNrExposureTrace trace = lumiaNrExposureTrace;
+                    if (trace != null && trace.session == session && trace.sequence == sequenceId)
+                        lumiaNrExposureTrace = null;
+                }
+            }
             if( MyDebug.LOG ) {
                 Log.d(TAG, "onCaptureSequenceAborted");
                 Log.d(TAG, "sequenceId: " + sequenceId);
@@ -9412,6 +9699,8 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureCompleted(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull TotalCaptureResult result) {
+            // Receipt time must precede any trace/synchronization work.
+            final long coherentReceiptNs = coherentExposureOverlay ? SystemClock.elapsedRealtimeNanos() : 0L;
             /*if( MyDebug.LOG )
                 Log.d(TAG, "onCaptureCompleted");*/
             if( MyDebug.LOG ) {
@@ -9428,6 +9717,60 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "frameNumber: " + result.getFrameNumber());
                     Log.d(TAG, "exposure time: " + request.get(CaptureRequest.SENSOR_EXPOSURE_TIME));
                     Log.d(TAG, "frame duration: " + request.get(CaptureRequest.SENSOR_FRAME_DURATION));
+                }
+            }
+            if (lumiaNrExposureTrace != null) {
+                synchronized (background_camera_lock) {
+                    LumiaNrExposureTrace trace = lumiaNrExposureTrace;
+                    if (trace != null && trace.session == session && trace.session == captureSession &&
+                            trace.sequence >= 0 && result.getSequenceId() == trace.sequence &&
+                            (request == trace.request || request == trace.lastRequest)) {
+                        Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
+                        Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+                        Long exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+                        if (trace.pairs.result(timestamp != null ? timestamp : 0L,
+                                iso != null ? iso : 0, exposureNs != null ? exposureNs : 0L))
+                            logNrExposure(trace);
+                        else lumiaNrExposureTrace = null;
+                    }
+                }
+            }
+            if (coherentExposureOverlay && request.getTag() == null) {
+                synchronized (background_camera_lock) {
+                    if (session == captureSession && surface_texture != null &&
+                            result.getFrameNumber() > lastCoherentPreviewFrame) {
+                        lastCoherentPreviewFrame = result.getFrameNumber();
+                        manualSeedPreviewExposure = null;
+                        if (isCoherentPreviewExposureEnabled() || isManualExposureSeedEnabled()) {
+                            Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
+                            Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+                            Long exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+                            Integer ae = result.get(CaptureResult.CONTROL_AE_STATE);
+                            if (timestamp != null && timestamp > lastCoherentPreviewSensorNs) {
+                                lastCoherentPreviewSensorNs = timestamp;
+                                coherentPreviewExposure = LumiaPreviewExposure.create(
+                                        iso != null ? iso : 0, exposure != null ? exposure : 0L,
+                                        timestamp, coherentReceiptNs, coherentPreviewGeneration,
+                                        ae != null && ae == CaptureResult.CONTROL_AE_STATE_SEARCHING);
+                                // The display may report a manual result, but it must
+                                // never be used to seed an Auto->Manual action.
+                                if (isManualExposureSeedEnabled() &&
+                                        LumiaManualExposureSeed.originatesAuto(
+                                                Integer.valueOf(CameraMetadata.CONTROL_AE_MODE_ON).equals(
+                                                        request.get(CaptureRequest.CONTROL_AE_MODE)),
+                                                Integer.valueOf(CameraMetadata.CONTROL_AE_MODE_ON).equals(
+                                                        result.get(CaptureResult.CONTROL_AE_MODE)),
+                                                Integer.valueOf(CameraMetadata.FLASH_MODE_OFF).equals(
+                                                        request.get(CaptureRequest.FLASH_MODE)),
+                                                !camera_settings.has_iso))
+                                    manualSeedPreviewExposure = coherentPreviewExposure;
+                            } else {
+                                coherentPreviewExposure = null;
+                            }
+                        } else {
+                            coherentPreviewExposure = null;
+                        }
+                    }
                 }
             }
             process(request, result);

@@ -5,6 +5,7 @@ import net.sourceforge.opencamera.JavaImageFunctionsPreview;
 import net.sourceforge.opencamera.JavaImageProcessing;
 import net.sourceforge.opencamera.cameracontroller.RawImage;
 import net.sourceforge.opencamera.LumiaWindowsArc;
+import net.sourceforge.opencamera.LumiaNrMotion;
 import net.sourceforge.opencamera.MainActivity;
 import net.sourceforge.opencamera.MyDebug;
 import net.sourceforge.opencamera.R;
@@ -81,6 +82,7 @@ import androidx.core.content.ContextCompat;
 import android.util.Log;
 import android.util.Pair;
 import android.view.GestureDetector;
+import android.view.KeyEvent;
 //import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -159,6 +161,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
     private HistogramType histogram_type = HistogramType.HISTOGRAM_TYPE_VALUE;
     private int [] histogram;
+    private final boolean lumiaHistogramHighCode = LumiaWindowsArc.flag("persist.debug.lumia.histogram_highcode");
+    private final java.util.concurrent.atomic.AtomicLong highCodeGeneration = lumiaHistogramHighCode ? new java.util.concurrent.atomic.AtomicLong() : null;
+    private volatile LumiaHistogramHighCode highCodeSample;
     private long last_histogram_time_ms; // time the last histogram was updated
 
     private boolean want_zebra_stripes; // whether to generate zebra stripes bitmap, requires want_preview_bitmap==true and use_preview_bitmap_small==true
@@ -393,6 +398,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     private boolean successfully_focused;
     private long successfully_focused_time = -1;
 
+    // Independent stock-NR experiment; no sensor work at the default setting.
+    private final LumiaNrMotion lumiaNrMotion = "talkman".equals(Build.DEVICE) &&
+            LumiaWindowsArc.flag("persist.debug.lumia.nr_motion_cap") ? new LumiaNrMotion() : null;
+
     // accelerometer and geomagnetic sensor info
     private static final float sensor_alpha = 0.8f; // for filter
     private boolean has_gravity;
@@ -433,6 +442,34 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
     private final Handler reset_continuous_focus_handler = new Handler();
     private Runnable reset_continuous_focus_runnable;
+    // Opt-in tap ownership only. Hardware/volume and other AF callers never arm it.
+    private final LumiaTapRelease tapReleaseGate = "talkman".equals(Build.DEVICE) &&
+            LumiaWindowsArc.flag("persist.debug.lumia.tap_roi_release") ? new LumiaTapRelease() : null;
+
+    /** Observe app-delivered physical shutter/focus-capable keys before suppression.
+     * This only disarms the optional tap token; no key handling is changed. */
+    public void observeTapReleaseKey(int keyCode, boolean down) {
+        if (tapReleaseGate == null) return;
+        final int mask;
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_FOCUS: mask = 1; break;
+            case KeyEvent.KEYCODE_CAMERA: mask = 1 << 1; break;
+            case KeyEvent.KEYCODE_VOLUME_UP: mask = 1 << 2; break;
+            case KeyEvent.KEYCODE_VOLUME_DOWN: mask = 1 << 3; break;
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS: mask = 1 << 4; break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: mask = 1 << 5; break;
+            case KeyEvent.KEYCODE_MEDIA_STOP: mask = 1 << 6; break;
+            case KeyEvent.KEYCODE_SPACE: mask = 1 << 7; break;
+            case KeyEvent.KEYCODE_NUMPAD_5: mask = 1 << 8; break;
+            default: return;
+        }
+        tapReleaseGate.observeKey(mask, down);
+    }
+
+    private void invalidateTapRelease() {
+        if (tapReleaseGate != null) tapReleaseGate.invalidate();
+    }
+
     private boolean autofocus_in_continuous_mode;
     private boolean focus_set_for_target_distance; // if true, then the focus has been set to manual focus distance for the target (for focus bracketing)
     private long focus_set_for_target_distance_ms; // time when focus_set_for_target_distance last changed
@@ -749,6 +786,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         cancelAutoFocus();
 
         boolean touch_capture = applicationInterface.getTouchCapturePref();
+        CameraController tapReleaseOwner = null;
 
         // don't set focus areas on touch if the user is touching to unpause!
         // similarly if doing single touch to capture (we go straight to taking a photo)
@@ -783,6 +821,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     this.focus_area_time = System.currentTimeMillis();
                     this.focus_camera_x = focus_x;
                     this.focus_camera_y = focus_y;
+                    if (tapReleaseScope(camera_controller)) tapReleaseOwner = camera_controller;
                 }
                 else {
                     if( MyDebug.LOG )
@@ -807,7 +846,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         // don't auto focus on touch if the user is touching to unpause!
         if( !was_paused ) {
             // if clear_focus_areas==true, don't want to reenter autofocus_in_continuous_mode mode
-            tryAutoFocus(false, !clear_focus_areas);
+            tryAutoFocus(false, !clear_focus_areas, tapReleaseOwner);
         }
         return true;
     }
@@ -957,6 +996,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     public void clearFocusAreas() {
+        invalidateTapRelease();
         if( MyDebug.LOG )
             Log.d(TAG, "clearFocusAreas()");
         if( camera_controller == null ) {
@@ -1471,6 +1511,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      *                            this field is ignored.
      */
     private void closeCamera(boolean async, final CloseCameraCallback closeCameraCallback) {
+        clearHistogramHighCode();
+        if( lumiaNrMotion != null ) lumiaNrMotion.reset();
         long debug_time = 0;
         if( MyDebug.LOG ) {
             Log.d(TAG, "closeCamera()");
@@ -1601,6 +1643,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      *                     that (e.g., on a background thread).
      */
     public void pausePreview(boolean stop_preview) {
+        clearHistogramHighCode();
+        invalidateTapRelease();
         long debug_time = 0;
         if( MyDebug.LOG ) {
             Log.d(TAG, "pausePreview()");
@@ -1984,12 +2028,16 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     /** Called from UI thread after openCameraCore() completes on the background thread.
      */
     private void cameraOpened() {
+        clearHistogramHighCode();
         long debug_time = 0;
         if( MyDebug.LOG ) {
             Log.d(TAG, "cameraOpened()");
             debug_time = System.currentTimeMillis();
         }
         if( camera_controller != null ) {
+            // Every successfully installed controller starts without earlier motion evidence,
+            // including reopen paths which bypass closeCamera().
+            if( lumiaNrMotion != null ) lumiaNrMotion.reset();
             Activity activity = (Activity)Preview.this.getContext();
             /*if( MyDebug.LOG )
                 Log.d(TAG, "intent: " + activity.getIntent());
@@ -5119,6 +5167,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     public void switchVideo(boolean during_startup, boolean change_user_pref) {
+        clearHistogramHighCode();
+        invalidateTapRelease();
         if( MyDebug.LOG )
             Log.d(TAG, "switchVideo()");
         if( camera_controller == null && during_startup ) {
@@ -5692,9 +5742,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      * @param continuous_fast_burst If true, then start a continuous fast burst.
      */
     public void takePicturePressed(boolean photo_snapshot, boolean continuous_fast_burst) {
+        invalidateTapRelease();
         final long pressNs = System.nanoTime();
         ++shotGeneration;
         LumiaWindowsArc.mark("press");
+        clearHistogramHighCode();
         if( MyDebug.LOG )
             Log.d(TAG, "takePicturePressed");
         if( camera_controller == null ) {
@@ -7215,6 +7267,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
             if( MyDebug.LOG )
                 Log.d(TAG, "about to call takePicture");
+            if( lumiaNrMotion != null && camera_controller instanceof CameraController2 )
+                ((CameraController2) camera_controller).setLumiaNrMotion(lumiaNrMotion);
             camera_controller.takePicture(pictureCallback, errorCallback);
             count_cameraTakePicture++;
             if( MyDebug.LOG ) {
@@ -7290,7 +7344,31 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         tryAutoFocus(false, true);
     }
 
+    private boolean tapReleaseScope(CameraController controller) {
+        return tapReleaseGate != null && controller != null && controller == camera_controller &&
+                controller instanceof CameraController2 && controller.getCameraId() == 0 &&
+                applicationInterface.getCameraIdSPhysicalPref() == null && !controller.isCameraExtension() &&
+                !is_video && !app_is_paused && !is_paused && !isPreviewPaused() && isPreviewStarted() &&
+                !applicationInterface.isPreviewInBackground() && !isTakingPhotoOrOnTimer() &&
+                !using_face_detection && has_focus_area && max_num_focus_areas > 0 &&
+                !is_exposure_locked && !is_white_balance_locked &&
+                CameraController.ISO_DEFAULT.equals(applicationInterface.getISOPref()) &&
+                "flash_off".equals(controller.getFlashValue()) &&
+                "focus_mode_continuous_picture".equals(getCurrentFocusValue()) &&
+                applicationInterface.getRawPref() == ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY &&
+                applicationInterface instanceof net.sourceforge.opencamera.MyApplicationInterface &&
+                ((net.sourceforge.opencamera.MyApplicationInterface)applicationInterface).getPhotoMode() ==
+                    net.sourceforge.opencamera.MyApplicationInterface.PhotoMode.Standard &&
+                getContext() instanceof MainActivity && !((MainActivity)getContext()).isWindowsCameraUi() &&
+                !LumiaWindowsArc.enabled(getContext()) && !LumiaWindowsArc.richCaptureActive &&
+                !LumiaWindowsArc.fnfActive;
+    }
+
     private void tryAutoFocus(final boolean startup, final boolean manual) {
+        tryAutoFocus(startup, manual, null);
+    }
+
+    private void tryAutoFocus(final boolean startup, final boolean manual, CameraController tapReleaseOwner) {
         // manual: whether user has requested autofocus (e.g., by touching screen, or volume focus, or hardware focus button)
         // consider whether you want to call requestAutoFocus() instead (which properly cancels any in-progress auto-focus first)
         if( MyDebug.LOG ) {
@@ -7345,12 +7423,16 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     if( MyDebug.LOG )
                         Log.d(TAG, "set_flash_value_after_autofocus is now: " + set_flash_value_after_autofocus);
                 }
+                final LumiaTapRelease.Token tapReleaseToken = manual && !startup &&
+                        tapReleaseOwner == camera_controller && autofocus_in_continuous_mode &&
+                        tapReleaseScope(tapReleaseOwner) && "focus_mode_auto".equals(camera_controller.getFocusValue())
+                        ? tapReleaseGate.arm(tapReleaseOwner) : null;
                 CameraController.AutoFocusCallback autoFocusCallback = new CameraController.AutoFocusCallback() {
                     @Override
                     public void onAutoFocus(boolean success) {
                         if( MyDebug.LOG )
                             Log.d(TAG, "autofocus complete: " + success);
-                        autoFocusCompleted(manual, success, false);
+                        autoFocusCompleted(manual, success, false, tapReleaseToken);
                     }
                 };
 
@@ -7380,6 +7462,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      *  This function removes any pending reset_continuous_focus_runnable.
      */
     private void removePendingContinuousFocusReset() {
+        invalidateTapRelease();
         if( MyDebug.LOG )
             Log.d(TAG, "removePendingContinuousFocusReset");
         if( reset_continuous_focus_runnable != null ) {
@@ -7415,6 +7498,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     private void cancelAutoFocus() {
+        invalidateTapRelease();
         if( MyDebug.LOG )
             Log.d(TAG, "cancelAutoFocus");
         if( camera_controller != null ) {
@@ -7434,6 +7518,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     private void autoFocusCompleted(boolean manual, boolean success, boolean cancelled) {
+        autoFocusCompleted(manual, success, cancelled, null);
+    }
+
+    private void autoFocusCompleted(boolean manual, boolean success, boolean cancelled,
+                                    final LumiaTapRelease.Token tapReleaseToken) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "autoFocusCompleted");
             Log.d(TAG, "    manual? " + manual);
@@ -7461,7 +7550,13 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     public void run() {
                         if( MyDebug.LOG )
                             Log.d(TAG, "reset_continuous_focus_runnable running...");
+                        boolean ownedTap = tapReleaseGate != null &&
+                                reset_continuous_focus_runnable == this &&
+                                tapReleaseGate.consume(tapReleaseToken, camera_controller);
                         reset_continuous_focus_runnable = null;
+                        if (ownedTap && success && !cancelled && tapReleaseScope(camera_controller) &&
+                                autofocus_in_continuous_mode && "focus_mode_auto".equals(camera_controller.getFocusValue()))
+                            clearFocusAreas();
                         continuousFocusReset();
                     }
                 };
@@ -7515,6 +7610,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
         //if( camera_controller != null && !this.isTakingPhotoOrOnTimer() && !is_preview_started ) {
         if( camera_controller != null && !this.isTakingPhotoOrOnTimer() && preview_started_state == PREVIEW_NOT_STARTED ) {
+            clearHistogramHighCode();
             if( MyDebug.LOG )
                 Log.d(TAG, "starting the camera preview");
             {
@@ -7628,6 +7724,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     public void onAccelerometerSensorChanged(SensorEvent event) {
+        if( lumiaNrMotion != null && !app_is_paused && camera_controller != null )
+            lumiaNrMotion.sample(event.timestamp, event.values[0], event.values[1], event.values[2]);
 		/*if( MyDebug.LOG )
     		Log.d(TAG, "onAccelerometerSensorChanged: " + event.values[0] + ", " + event.values[1] + ", " + event.values[2]);*/
 
@@ -8872,6 +8970,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     private void freePreviewBitmap() {
+        clearHistogramHighCode();
         if( MyDebug.LOG )
             Log.d(TAG, "freePreviewBitmap");
         cancelRefreshPreviewBitmap();
@@ -9033,12 +9132,36 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
     }
 
+    private void clearHistogramHighCode() {
+        if (highCodeGeneration != null) {
+            highCodeGeneration.incrementAndGet();
+            highCodeSample = null;
+        }
+    }
+
+    private boolean histogramHighCodeScope() {
+        CameraController controller = camera_controller;
+        return lumiaHistogramHighCode && want_histogram && histogram_type == HistogramType.HISTOGRAM_TYPE_LUMINANCE &&
+                !is_video && !is_paused && !applicationInterface.isPreviewInBackground() && isPreviewStarted() &&
+                !isTakingPhotoOrOnTimer() && controller instanceof CameraController2 && !controller.shouldCoverPreview();
+    }
+
+    /** Same existing bitmap histogram only; no extra stream, no sensor RAW claim. */
+    public LumiaHistogramHighCode getHistogramHighCode(int[] displayedHistogram) {
+        LumiaHistogramHighCode sample = highCodeSample;
+        if (!histogramHighCodeScope() || sample == null || histogram != displayedHistogram ||
+                !sample.current(highCodeGeneration.get(), SystemClock.elapsedRealtime())) return null;
+        return sample;
+    }
+
     public void enableHistogram(HistogramType histogram_type) {
+        if (!want_histogram || this.histogram_type != histogram_type) clearHistogramHighCode();
         this.want_histogram = true;
         this.histogram_type = histogram_type;
     }
 
     public void disableHistogram() {
+        if (want_histogram) clearHistogramHighCode();
         this.want_histogram = false;
     }
 
@@ -9138,6 +9261,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
     private static class RefreshPreviewBitmapTaskResult {
         int [] new_histogram;
+        LumiaHistogramHighCode newHighCode;
         Bitmap new_zebra_stripes_bitmap;
         Bitmap new_focus_peaking_bitmap;
         Bitmap preview_bitmap_full_copy;
@@ -9153,6 +9277,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         private final WeakReference<Bitmap> focus_peaking_bitmap_bufferReference;
         private final WeakReference<Bitmap> focus_peaking_bitmap_buffer_tempReference;
         private final boolean update_histogram;
+        private final WeakReference<CameraController> highCodeController;
+        private final long highCodeGeneration;
         private final boolean update_preshot;
         private final int preview_bitmap_full_w;
         private final int preview_bitmap_full_h;
@@ -9164,6 +9290,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             this.focus_peaking_bitmap_bufferReference = new WeakReference<>(preview.focus_peaking_bitmap_buffer);
             this.focus_peaking_bitmap_buffer_tempReference = new WeakReference<>(preview.focus_peaking_bitmap_buffer_temp);
             this.update_histogram = update_histogram;
+            boolean highCode = update_histogram && preview.histogramHighCodeScope();
+            this.highCodeController = highCode ? new WeakReference<>(preview.camera_controller) : null;
+            this.highCodeGeneration = highCode ? preview.highCodeGeneration.get() : 0;
             this.update_preshot = update_preshot;
             this.preview_bitmap_full_w = preview_bitmap_full_w;
             this.preview_bitmap_full_h = preview_bitmap_full_h;
@@ -9200,8 +9329,19 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 if( MyDebug.LOG )
                     Log.d(TAG, "time before getBitmap: " + (System.currentTimeMillis() - debug_time));
                 TextureView textureView = (TextureView)preview.cameraSurface;
+                long highCodeReceivedMs = 0;
                 if( preview_bitmap != null ) {
-                    textureView.getBitmap(preview_bitmap);
+                    if (highCodeController != null && textureView.isAvailable()) {
+                        long before = SystemClock.elapsedRealtime();
+                        int generationBefore = preview_bitmap.getGenerationId();
+                        Bitmap sampled = textureView.getBitmap(preview_bitmap);
+                        // TextureView returns the original Bitmap even when its native copy fails.
+                        // Only a changed readback generation is eligible for the optional cue.
+                        if (sampled == preview_bitmap && textureView.isAvailable() &&
+                                generationBefore != preview_bitmap.getGenerationId()) highCodeReceivedMs = before;
+                    } else {
+                        textureView.getBitmap(preview_bitmap);
+                    }
                     if( MyDebug.LOG )
                         Log.d(TAG, "time after getBitmap: " + (System.currentTimeMillis() - debug_time));
                 }
@@ -9243,7 +9383,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
                     {
                         JavaImageFunctionsHDR.ComputeHistogramApplyFunction.Type java_type;
-                        switch( preview.histogram_type ) {
+                        HistogramType actualHistogramType = preview.histogram_type;
+                        switch( actualHistogramType ) {
                             case HISTOGRAM_TYPE_RGB:
                                 java_type = JavaImageFunctionsHDR.ComputeHistogramApplyFunction.Type.TYPE_RGB;
                                 break;
@@ -9265,6 +9406,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                         JavaImageFunctionsHDR.ComputeHistogramApplyFunction function = new JavaImageFunctionsHDR.ComputeHistogramApplyFunction(java_type);
                         JavaImageProcessing.applyFunction(function, preview_bitmap, null, 0, 0, preview_bitmap.getWidth(), preview_bitmap.getHeight());
                         result.new_histogram = function.getHistogram();
+                        if (highCodeController != null && actualHistogramType == HistogramType.HISTOGRAM_TYPE_LUMINANCE)
+                            result.newHighCode = LumiaHistogramHighCode.measure(result.new_histogram, highCodeGeneration, highCodeReceivedMs);
                     }
 
                     if( MyDebug.LOG ) {
@@ -9387,8 +9530,17 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 return;
             }
 
-            if( result.new_histogram != null )
+            if( result.new_histogram != null ) {
                 preview.histogram = result.new_histogram;
+                if (preview.lumiaHistogramHighCode) {
+                    preview.highCodeSample = null;
+                    LumiaHistogramHighCode sample = result.newHighCode;
+                    if (sample != null && highCodeController != null && highCodeController.get() == preview.camera_controller &&
+                            preview_bitmapReference.get() == preview.preview_bitmap && preview.histogramHighCodeScope() &&
+                            sample.current(preview.highCodeGeneration.get(), SystemClock.elapsedRealtime()))
+                        preview.highCodeSample = sample;
+                }
+            }
 			/*if( MyDebug.LOG && preview.histogram != null ) {
 				for(int i=0;i<preview.histogram.length;i++)
 					Log.d(TAG, "    histogram[" + i + "]: " + preview.histogram[i]);
