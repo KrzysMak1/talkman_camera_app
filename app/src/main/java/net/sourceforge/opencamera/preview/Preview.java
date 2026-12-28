@@ -6726,18 +6726,17 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
                 @Override public void onReady() {
                     if (!isCurrent()) return;
-                    if (preview_started_state != PREVIEW_STARTED) { onFailed(); return; }
+                    if (preview_started_state != PREVIEW_STARTED) { onFailed(true); return; }
                     takePhotoAfterRefresh(false, continuous_fast_burst, true, requestedAt);
                 }
 
-                @Override public void onFailed() {
+                @Override public void onFailed(boolean previewLost) {
                     if (!isCurrent()) return;
-                    preview_started_state = PREVIEW_NOT_STARTED;
+                    if (previewLost) preview_started_state = PREVIEW_NOT_STARTED;
                     phase = PHASE_NORMAL;
                     remaining_repeat_photos = 0;
                     applicationInterface.cameraInOperation(false, false);
                     applicationInterface.onFailedStartPreview();
-                    startCameraPreview(false, null);
                 }
             })) {
                 applicationInterface.cameraInOperation(true, false);
