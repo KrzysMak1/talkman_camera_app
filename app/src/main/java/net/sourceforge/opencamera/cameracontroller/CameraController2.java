@@ -427,6 +427,27 @@ public class CameraController2 extends CameraController {
     //private boolean want_raw = true;
     private int max_raw_images;
     private android.util.Size raw_size;
+    private net.sourceforge.opencamera.LumiaPrimaryArcIdentity primaryIdentity; // background_camera_lock, one ordinary still
+    private void cancelPrimaryIdentity() {
+        synchronized (background_camera_lock) {
+            LumiaWindowsArc.cancelExact(primaryIdentity);
+        }
+    }
+
+    private boolean exactPrimaryEligible(CaptureRequest request) {
+        return "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
+                && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary")
+                && LumiaWindowsArc.enabled(context) && jpegOnlyStandard && !previewIsVideoMode
+                && sessionType == SessionType.SESSIONTYPE_NORMAL && lumiaSession == LUMIA_SESSION_DEFAULT
+                && !zslStandard && !onceSession && burst_type == BurstType.BURSTTYPE_NONE
+                && !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive
+                && lumia_fnf_request == null && !net.sourceforge.opencamera.LumiaLivingImage.wanted
+                && !camera_settings.has_iso && "flash_off".equals(camera_settings.flash_value)
+                && imageReader != null && imageReaderRaw != null && raw_todo && picture_cb != null
+                && request.getTargets().contains(imageReader.getSurface())
+                && request.getTargets().contains(imageReaderRaw.getSurface());
+    }
+
     private ImageReader imageReaderRaw;
     private OnImageAvailableListener onImageAvailableListener;
     private OnRawImageAvailableListener onRawImageAvailableListener;
@@ -917,6 +938,7 @@ public class CameraController2 extends CameraController {
             }
             if( MyDebug.LOG )
                 Log.d(TAG, "image timestamp: " + image.getTimestamp());
+            final long exactImageNs = image.getTimestamp();
             final LumiaNrExposureTrace nrTrace = lumiaNrExposureTrace;
             final long nrImageNs = nrTrace != null && nrTrace.reader == reader
                     ? image.getTimestamp() : 0L;
@@ -927,7 +949,16 @@ public class CameraController2 extends CameraController {
             buffer.get(bytes);
             image.close();
 
+            net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact = null;
+            PictureCallback exactCallback = null;
             synchronized( background_camera_lock ) {
+                if (primaryIdentity != null && !burst_single_request) {
+                    exact = primaryIdentity;
+                    exactCallback = picture_cb;
+                    exact.jpeg(CameraController2.this, captureSession, reader, imageReaderRaw,
+                            exactCallback, bytes, exactImageNs);
+                    if (exact.cancelled()) LumiaWindowsArc.cancelExact(exact);
+                }
                 n_burst_taken++;
                 if( MyDebug.LOG ) {
                     Log.d(TAG, "n_burst_taken is now: " + n_burst_taken);
@@ -970,7 +1001,9 @@ public class CameraController2 extends CameraController {
                 picture_cb.onBurstPictureTaken(single_burst_complete_images);
             }
             else if( !burst_single_request ) {
-                picture_cb.onPictureTaken(bytes);
+                if (exact != null) {
+                    if (exactCallback != null) exactCallback.onPictureTaken(bytes, exact);
+                } else picture_cb.onPictureTaken(bytes);
             }
 
             synchronized( background_camera_lock ) {
@@ -1584,6 +1617,8 @@ public class CameraController2 extends CameraController {
     }
 
     private class OnRawImageAvailableListener implements ImageReader.OnImageAvailableListener {
+        private final ImageReader sourceReader;
+        OnRawImageAvailableListener(ImageReader sourceReader) { this.sourceReader = sourceReader; }
         private final Queue<CaptureResult> capture_results = new LinkedList<>();
         private final Queue<Image> images = new LinkedList<>();
         private boolean skip_next_image = false; // whether to ignore the next image (used for dummy_capture_hack)
@@ -1687,7 +1722,9 @@ public class CameraController2 extends CameraController {
                     // This isn't required, but can give an appearance of better performance to the user, as the thumbnail
                     // animation for a photo having been taken comes from the JPEG.
                     // We don't do this for burst mode, as it would get too complicated trying to enforce an ordering...
-                    pending_raw_image = new RawImage(dngCreator, image, capture_result, cameraIdS);
+                    pending_raw_image = primaryIdentity != null
+                            ? new RawImage(dngCreator, image, capture_result, cameraIdS, sourceReader)
+                            : new RawImage(dngCreator, image, capture_result, cameraIdS);
                 }
                 else if( burst_single_request ) {
                     pending_burst_images_raw.add(new RawImage(dngCreator, image, capture_result, cameraIdS));
@@ -2381,6 +2418,7 @@ public class CameraController2 extends CameraController {
      */
     private void closeCaptureSession() {
         synchronized( background_camera_lock ) {
+            cancelPrimaryIdentity();
             lumiaNrExposureTrace = null;
             if( captureSession != null ) {
                 if( MyDebug.LOG )
@@ -2530,6 +2568,7 @@ public class CameraController2 extends CameraController {
 
     private void closePictureImageReader() {
         synchronized (background_camera_lock) {
+            cancelPrimaryIdentity();
             if (zslPending != null) {
                 handler.removeCallbacks(zslPending);
                 if (zslPending.image != null) zslPending.image.close();
@@ -5134,11 +5173,12 @@ public class CameraController2 extends CameraController {
                 Log.d(TAG, "imageReaderRaw surface: " + imageReaderRaw.getSurface().toString());
             }
             // see note above for imageReader.setOnImageAvailableListener for why we use a null handler
-            imageReaderRaw.setOnImageAvailableListener(onRawImageAvailableListener = new OnRawImageAvailableListener(), null);
+            imageReaderRaw.setOnImageAvailableListener(onRawImageAvailableListener = new OnRawImageAvailableListener(imageReaderRaw), null);
         }
     }
     
     private void clearPending() {
+        cancelPrimaryIdentity();
         lumiaNrExposureTrace = null;
         if( MyDebug.LOG )
             Log.d(TAG, "clearPending");
@@ -5167,11 +5207,30 @@ public class CameraController2 extends CameraController {
         // takePendingRaw() always called on UI thread, and pending_raw_image only used on UI thread, so shouldn't need to
         // synchronize for that
         if( pending_raw_image != null ) {
+            net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact;
+            PictureCallback exactCallback;
+            RawImage exactRaw;
             synchronized( background_camera_lock ) {
                 raw_todo = false;
+                exact = primaryIdentity;
+                exactCallback = picture_cb;
+                exactRaw = pending_raw_image;
+                if (exact != null) {
+                    if (exactRaw.sourceReader != imageReaderRaw) LumiaWindowsArc.cancelExact(exact);
+                    else {
+                        try {
+                            exact.raw(this, captureSession, imageReader, exactRaw.sourceReader, exactCallback,
+                                    exactRaw, exactRaw.captureResult, exactRaw.getImage().getTimestamp());
+                        } catch (IllegalStateException closed) { LumiaWindowsArc.cancelExact(exact); }
+                    }
+                    if (exact.cancelled()) LumiaWindowsArc.cancelExact(exact);
+                }
             }
             // don't call callback with lock
-            picture_cb.onRawPictureTaken(pending_raw_image);
+            if (exact != null) {
+                if (exactCallback != null) exactCallback.onRawPictureTaken(exactRaw, exact);
+                else exactRaw.close();
+            } else picture_cb.onRawPictureTaken(pending_raw_image);
             // pending_raw_image should be closed by the application (we don't do it here, so that applications can keep hold of the data, e.g., in a queue for background processing)
             pending_raw_image = null;
             if( onRawImageAvailableListener != null ) {
@@ -5226,6 +5285,10 @@ public class CameraController2 extends CameraController {
                 resetLumiaBracket();
             }
             final CameraCaptureSession finishedSession = captureSession;
+            synchronized (background_camera_lock) {
+                cancelPrimaryIdentity();
+                primaryIdentity = null;
+            }
             cb.onCompleted();
             if (lumiaSession == LUMIA_SESSION_STILL) {
                 new Handler(Looper.getMainLooper()).post(() -> restoreLumiaViewfinder(finishedSession));
@@ -7055,6 +7118,7 @@ public class CameraController2 extends CameraController {
 
     public void stopPreview(boolean close_capture_session) {
         synchronized( background_camera_lock ) {
+            cancelPrimaryIdentity();
             if (close_capture_session) dropLumiaSettleWait();
             lumiaViewfinderPaused = true;
             if (zslHistory != null && picture_cb == null) resetZsl();
@@ -7835,7 +7899,13 @@ public class CameraController2 extends CameraController {
                             }
                             net.sourceforge.opencamera.LumiaLivingImage.markShutter();
                             LumiaWindowsArc.mark("request");
-                            captureSession.capture(capture, previewCaptureCallback, handler);
+                            if (exactPrimaryEligible(capture)) {
+                                primaryIdentity = new net.sourceforge.opencamera.LumiaPrimaryArcIdentity(this, captureSession,
+                                        imageReader, imageReaderRaw, capture, picture_cb);
+                                primaryIdentity.submitted(captureSession.capture(capture, previewCaptureCallback, handler));
+                            } else {
+                                captureSession.capture(capture, previewCaptureCallback, handler);
+                            }
                             if( lumia_fnf_request != null ) {
                                 captureSession.capture(lumia_fnf_request, lumiaFnfCallback, handler);
                                 Log.i(TAG, "Lumia Dynamic Flash: no-flash reference frame requested");
@@ -7847,6 +7917,7 @@ public class CameraController2 extends CameraController {
                     playSound(shutter_click_sound); // play shutter sound asap, otherwise user has the illusion of being slow to take photos
                 }
                 catch(CameraAccessException e) {
+                    cancelPrimaryIdentity();
                     MyDebug.logStackTrace(TAG, "failed to take picture", e);
                     //noinspection UnusedAssignment
                     ok = false;
@@ -7857,6 +7928,7 @@ public class CameraController2 extends CameraController {
                     push_take_picture_error_cb = take_picture_error_cb;
                 }
                 catch(IllegalStateException e) {
+                    cancelPrimaryIdentity();
                     MyDebug.logStackTrace(TAG, "captureSession already closed!", e);
                     //noinspection UnusedAssignment
                     ok = false;
@@ -9166,6 +9238,8 @@ public class CameraController2 extends CameraController {
                 return;
             }
             if (zslHistory != null && zslTime == 0) zslPress(0);
+            cancelPrimaryIdentity();
+            primaryIdentity = null;
             this.picture_cb = picture;
             this.jpeg_todo = true;
             this.raw_todo = imageReaderRaw != null;
@@ -9613,6 +9687,10 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureBufferLost(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull Surface target, long frameNumber) {
+            synchronized (background_camera_lock) {
+                if (primaryIdentity != null && primaryIdentity.request(session, request))
+                    cancelPrimaryIdentity();
+            }
             if( MyDebug.LOG )
                 Log.d(TAG, "onCaptureBufferLost: " + frameNumber);
             super.onCaptureBufferLost(session, request, target, frameNumber);
@@ -9620,6 +9698,10 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureFailed(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull CaptureFailure failure) {
+            synchronized (background_camera_lock) {
+                if (primaryIdentity != null && primaryIdentity.request(session, request))
+                    cancelPrimaryIdentity();
+            }
             if (lumiaNrExposureTrace != null) {
                 synchronized (background_camera_lock) {
                     LumiaNrExposureTrace trace = lumiaNrExposureTrace;
@@ -9642,6 +9724,10 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureSequenceAborted(@NonNull CameraCaptureSession session, int sequenceId) {
+            synchronized (background_camera_lock) {
+                if (primaryIdentity != null && primaryIdentity.sequence(session, sequenceId))
+                    cancelPrimaryIdentity();
+            }
             if (lumiaNrExposureTrace != null) {
                 synchronized (background_camera_lock) {
                     LumiaNrExposureTrace trace = lumiaNrExposureTrace;
@@ -9701,6 +9787,14 @@ public class CameraController2 extends CameraController {
         public void onCaptureCompleted(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull TotalCaptureResult result) {
             // Receipt time must precede any trace/synchronization work.
             final long coherentReceiptNs = coherentExposureOverlay ? SystemClock.elapsedRealtimeNanos() : 0L;
+            synchronized (background_camera_lock) {
+                if (primaryIdentity != null && primaryIdentity.request(session, request)) {
+                    Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
+                    primaryIdentity.result(session, request, result.getSequenceId(), result,
+                            timestamp == null ? 0L : timestamp);
+                    if (primaryIdentity.cancelled()) LumiaWindowsArc.cancelExact(primaryIdentity);
+                }
+            }
             /*if( MyDebug.LOG )
                 Log.d(TAG, "onCaptureCompleted");*/
             if( MyDebug.LOG ) {
