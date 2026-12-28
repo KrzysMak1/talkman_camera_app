@@ -271,13 +271,16 @@ public interface ApplicationInterface {
                                    net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
         return onPictureTaken(data, current_date, location);
     }
+    default boolean exactBracketBackgroundCapture() { return false; }
     boolean onBurstPictureTaken(List<byte []> images, Date current_date, Location location);
+    default boolean onBurstPictureTaken(List<byte []> images, Date current_date, Location location, net.sourceforge.opencamera.LumiaWindowsArc.ExactBracket exact) { return onBurstPictureTaken(images, current_date, location); }
     boolean onRawPictureTaken(RawImage raw_image, Date current_date);
     default boolean onRawPictureTaken(RawImage raw_image, Date current_date,
                                       net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
         return onRawPictureTaken(raw_image, current_date);
     }
     boolean onRawBurstPictureTaken(List<RawImage> raw_images, Date current_date);
+    default boolean onRawBurstPictureTaken(List<RawImage> raw_images, Date current_date, net.sourceforge.opencamera.LumiaWindowsArc.ExactBracket exact) { return onRawBurstPictureTaken(raw_images, current_date); }
     void onCaptureStarted(); // called immediately before we start capturing the picture
     void onPictureCompleted(); // called after all picture callbacks have been called and returned
     void onExtensionProgress(int progress); // Reports percentage progress for vendor camera extensions. Note that not all devices support this being called.

@@ -428,9 +428,24 @@ public class CameraController2 extends CameraController {
     private int max_raw_images;
     private android.util.Size raw_size;
     private net.sourceforge.opencamera.LumiaPrimaryArcIdentity primaryIdentity; // background_camera_lock, one ordinary still
+    private LumiaWindowsArc.ExactBracket exactBracket; // background_camera_lock, one already requested fast bracket
+
+    private boolean currentExactBracketOwner(LumiaWindowsArc.ExactBracket exact) {
+        return exact != null && exactBracket == exact
+                && exact.owner(this, captureSession, imageReader, imageReaderRaw, picture_cb);
+    }
+
     private void cancelPrimaryIdentity() {
         synchronized (background_camera_lock) {
             LumiaWindowsArc.cancelExact(primaryIdentity);
+            if (exactBracket != null) {
+                // Selected partial RAWs still belong to the controller. A full batch was detached
+                // (and this list cleared) before its external callback/saver handoff.
+                for (RawImage raw : pending_burst_images_raw) raw.close();
+                pending_burst_images_raw.clear();
+                LumiaWindowsArc.retireExactBracket(exactBracket);
+                exactBracket = null;
+            }
         }
     }
 
@@ -1151,10 +1166,12 @@ public class CameraController2 extends CameraController {
         @Override
         public void onImageAvailable(ImageReader reader) {
             final net.sourceforge.opencamera.LumiaPrimaryArcIdentity entryExact;
+            final LumiaWindowsArc.ExactBracket entryBracket;
             final PictureCallback entryCallback;
             synchronized (background_camera_lock) {
                 if ((isolationSessionFenced || freshIsolationCapture != null) && reader != imageReader) return;
                 entryExact = primaryIdentity;
+                entryBracket = exactBracket;
                 entryCallback = picture_cb;
             }
             if( MyDebug.LOG )
@@ -1203,6 +1220,8 @@ public class CameraController2 extends CameraController {
 
             net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact = null;
             PictureCallback exactCallback = null;
+            LumiaWindowsArc.ExactBracket dispatchBracket = null;
+            PictureCallback dispatchBracketCallback = null;
             boolean detached = false;
             synchronized( background_camera_lock ) {
                 if (entryExact != null) {
@@ -1230,6 +1249,15 @@ public class CameraController2 extends CameraController {
                         if (onRawImageAvailableListener != null) onRawImageAvailableListener.clear();
                     } else return;
                 } else if (primaryIdentity != null) return; // callback started before this exact still
+                if (entryBracket != null && exactBracket != entryBracket) return;
+                if (exactBracket != null) {
+                    dispatchBracket = exactBracket;
+                    dispatchBracketCallback = picture_cb;
+                    if (entryBracket != dispatchBracket || !currentExactBracketOwner(dispatchBracket)
+                            || reader != imageReader || entryCallback != picture_cb)
+                        LumiaWindowsArc.rejectExactBracket(dispatchBracket);
+                    else dispatchBracket.jpeg(bytes, exactImageNs);
+                }
                 n_burst_taken++;
                 if( MyDebug.LOG ) {
                     Log.d(TAG, "n_burst_taken is now: " + n_burst_taken);
@@ -1269,7 +1297,10 @@ public class CameraController2 extends CameraController {
 
             // need to call without a lock
             if( single_burst_complete_images != null ) {
-                picture_cb.onBurstPictureTaken(single_burst_complete_images);
+                if (dispatchBracket != null) {
+                    if (dispatchBracketCallback != null)
+                        dispatchBracketCallback.onBurstPictureTaken(single_burst_complete_images, dispatchBracket);
+                } else picture_cb.onBurstPictureTaken(single_burst_complete_images);
             }
             else if( !burst_single_request ) {
                 if (exact != null) {
@@ -1279,6 +1310,7 @@ public class CameraController2 extends CameraController {
 
             synchronized( background_camera_lock ) {
                 if (exact != null && !detached && !currentPrimaryOwner(exact)) return;
+                if (dispatchBracket != null && !currentExactBracketOwner(dispatchBracket)) return;
                 if( single_burst_complete_images != null ) {
                     pending_burst_images.clear();
 
@@ -2035,6 +2067,8 @@ public class CameraController2 extends CameraController {
                 Log.d(TAG, "processImage()");
 
             List<RawImage> single_burst_complete_images = null;
+            LumiaWindowsArc.ExactBracket dispatchBracket = null;
+            PictureCallback dispatchBracketCallback = null;
             boolean call_takePhotoCompleted = false;
             boolean queuedSingle = false;
             net.sourceforge.opencamera.LumiaPrimaryArcIdentity queuedExact = null;
@@ -2106,6 +2140,16 @@ public class CameraController2 extends CameraController {
                         }
                         // take a copy, so that we can clear pending_burst_images_raw
                         single_burst_complete_images = new ArrayList<>(pending_burst_images_raw);
+                        if (exactBracket != null) {
+                            dispatchBracket = exactBracket;
+                            dispatchBracketCallback = picture_cb;
+                            // Copy the same existing packets while reader ownership is still locked.
+                            // The application receives its ordinary RAW wrappers after this copy.
+                            if (currentExactBracketOwner(dispatchBracket) && sourceReader == imageReaderRaw)
+                                LumiaWindowsArc.offerExactBracket(single_burst_complete_images, dispatchBracket);
+                            else LumiaWindowsArc.rejectExactBracket(dispatchBracket);
+                            pending_burst_images_raw.clear();
+                        }
                         // continued below after lock...
                     }
                     else {
@@ -2124,13 +2168,18 @@ public class CameraController2 extends CameraController {
                 // burst-only code
                 // need to call without a lock
                 if( single_burst_complete_images != null ) {
-                    picture_cb.onRawBurstPictureTaken(single_burst_complete_images);
+                    if (dispatchBracket != null) {
+                        if (dispatchBracketCallback != null)
+                            dispatchBracketCallback.onRawBurstPictureTaken(single_burst_complete_images, dispatchBracket);
+                        else for (RawImage raw : single_burst_complete_images) raw.close();
+                    } else picture_cb.onRawBurstPictureTaken(single_burst_complete_images);
                 }
                 else if( !burst_single_request ) {
                     picture_cb.onRawPictureTaken(new RawImage(dngCreator, image, capture_result, cameraIdS));
                 }
 
                 synchronized( background_camera_lock ) {
+                    if (dispatchBracket != null && !currentExactBracketOwner(dispatchBracket)) return;
                     if( single_burst_complete_images != null ) {
                         pending_burst_images_raw.clear();
 
@@ -8718,6 +8767,11 @@ public class CameraController2 extends CameraController {
         BLOCK_FOR_EXTENSIONS(); // not supported for extension sessions
 
         List<CaptureRequest> requests = new ArrayList<>();
+        CameraCaptureSession bracketBuiltSession = null;
+        ImageReader bracketBuiltJpeg = null, bracketBuiltRaw = null;
+        PictureCallback bracketBuiltCallback = null;
+        LumiaWindowsArc.BracketFrame[] bracketBuiltLowLight = null;
+        boolean bracketBuiltHdr = false, bracketBuiltNoDummy = false;
         boolean ok = true;
         ErrorCallback push_take_picture_error_cb = null;
 
@@ -8755,6 +8809,10 @@ public class CameraController2 extends CameraController {
                 stillBuilder.addTarget(imageReader.getSurface());
                 if( raw_todo )
                     stillBuilder.addTarget(imageReaderRaw.getSurface());
+                bracketBuiltSession = captureSession;
+                bracketBuiltJpeg = imageReader;
+                bracketBuiltRaw = raw_todo ? imageReaderRaw : null;
+                bracketBuiltCallback = picture_cb;
 
                 if( burst_type == BurstType.BURSTTYPE_EXPO ) {
 
@@ -8839,6 +8897,7 @@ public class CameraController2 extends CameraController {
                 }
 
                 if (LumiaWindowsArc.lowLightFrames != null && lumia_capture_plan != null) {
+                    bracketBuiltLowLight = lumia_capture_plan.clone();
                     stillBuilder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF);
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                         stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
@@ -8857,6 +8916,7 @@ public class CameraController2 extends CameraController {
                 } else {
                 // Lumia: Windows HDR bracket shifts (factory Nips3A.Bracketing.Hdr) for 3 images
                 final boolean lumia_hdr = n_half_images == 1 && (net.sourceforge.opencamera.LumiaWindowsArc.hdrActive || lumia_auto_hdr_capture);
+                bracketBuiltHdr = lumia_hdr;
                 // Windows Nips3A HDR bracket of this scene (reference, darker, lighter): exact exposure and ISO per frame
                 LumiaWindowsArc.BracketFrame[] strictPlan = lumia_capture_plan;
                 boolean strict = "talkman".equals(Build.DEVICE) && LumiaWindowsArc.hdrSelector();
@@ -9020,6 +9080,7 @@ public class CameraController2 extends CameraController {
                 requests.add( stillBuilder.build() );
                 */
 
+                bracketBuiltNoDummy = n_dummy_requests == 0;
                 n_burst = requests.size() - n_dummy_requests;
                 n_burst_total = n_burst;
                 n_burst_taken = 0;
@@ -9075,6 +9136,20 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "using fast burst");
                         net.sourceforge.opencamera.LumiaLivingImage.markShutter();
                         int sequenceId = captureSession.captureBurst(requests, previewCaptureCallback, handler);
+                        if (LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_bracket")
+                                && "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
+                                && !previewIsVideoMode && sessionType == SessionType.SESSIONTYPE_NORMAL
+                                && LumiaWindowsArc.enabled(context) && raw_todo && burst_single_request
+                                && bracketBuiltNoDummy && bracketBuiltSession == captureSession
+                                && bracketBuiltJpeg != null && bracketBuiltJpeg == imageReader
+                                && bracketBuiltRaw != null && bracketBuiltRaw == imageReaderRaw
+                                && bracketBuiltCallback != null && bracketBuiltCallback == picture_cb
+                                && bracketBuiltCallback.allowsExactBracketBackground()
+                                && (bracketBuiltLowLight != null && bracketBuiltLowLight.length == 2 && requests.size() == 2
+                                    || bracketBuiltLowLight == null && bracketBuiltHdr && requests.size() == 3)) {
+                            exactBracket = new LumiaWindowsArc.ExactBracket(this, captureSession, imageReader,
+                                    imageReaderRaw, picture_cb, requests, sequenceId, bracketBuiltLowLight);
+                        }
                         if( MyDebug.LOG )
                             Log.d(TAG, "sequenceId: " + sequenceId);
                     }
@@ -10507,6 +10582,8 @@ public class CameraController2 extends CameraController {
             synchronized (background_camera_lock) {
                 if (primaryIdentity != null && primaryIdentity.request(session, request))
                     cancelPrimaryIdentity();
+                if (exactBracket != null && exactBracket.request(session, request))
+                    LumiaWindowsArc.rejectExactBracket(exactBracket);
             }
             if( MyDebug.LOG )
                 Log.d(TAG, "onCaptureBufferLost: " + frameNumber);
@@ -10518,6 +10595,8 @@ public class CameraController2 extends CameraController {
             synchronized (background_camera_lock) {
                 if (primaryIdentity != null && primaryIdentity.request(session, request))
                     cancelPrimaryIdentity();
+                if (exactBracket != null && exactBracket.request(session, request))
+                    LumiaWindowsArc.rejectExactBracket(exactBracket);
             }
             if (lumiaNrExposureTrace != null) {
                 synchronized (background_camera_lock) {
@@ -10544,6 +10623,8 @@ public class CameraController2 extends CameraController {
             synchronized (background_camera_lock) {
                 if (primaryIdentity != null && primaryIdentity.sequence(session, sequenceId))
                     cancelPrimaryIdentity();
+                if (exactBracket != null && exactBracket.sequence(session, sequenceId))
+                    LumiaWindowsArc.rejectExactBracket(exactBracket);
             }
             if (lumiaNrExposureTrace != null) {
                 synchronized (background_camera_lock) {

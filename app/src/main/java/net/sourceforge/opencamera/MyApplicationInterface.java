@@ -3487,6 +3487,12 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         return do_in_background;
     }
 
+    @Override
+    public boolean exactBracketBackgroundCapture() {
+        return !main_activity.isDestroyed() && !isImageCaptureIntent() && !isVideoCaptureIntent()
+                && saveInBackground(false);
+    }
+
     boolean isImageCaptureIntent() {
         boolean image_capture_intent = false;
         String action = main_activity.getIntent().getAction();
@@ -3859,13 +3865,26 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public boolean onBurstPictureTaken(List<byte []> images, Date current_date, Location location) {
+        return onBurstPictureTaken(images, current_date, location, null);
+    }
+
+    @Override
+    public boolean onBurstPictureTaken(List<byte []> images, Date current_date, Location location, LumiaWindowsArc.ExactBracket exact) {
+        CameraController current = exact == null ? null : main_activity.getPreview().getCameraController();
         if (LumiaWindowsArc.lowLightFrames != null && images.size() == 2) {
-            LumiaWindowsArc.tagBurst(images);
+            if (exact == null) LumiaWindowsArc.tagBurst(images);
+            else if (exact.isLowLight() && exact.controllerMatches(current) && exactBracketBackgroundCapture()) LumiaWindowsArc.tagExactBracket(images, exact);
+            else LumiaWindowsArc.rejectExactBracket(exact);
             if (LumiaLivingImage.wanted) LumiaLivingImage.tagJpeg(images.get(0));
-            return saveImage(false, images, current_date, location);
+            boolean success = saveImage(false, images, current_date, location);
+            if (!success && exact != null) LumiaWindowsArc.rejectExactBracket(exact);
+            return success;
         }
-        if( lumiaArcWantsRaw() && (getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdrCapture) && images.size() == 3 )
-            LumiaWindowsArc.tagBurst(images);
+        if( lumiaArcWantsRaw() && (getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdrCapture) && images.size() == 3 ) {
+            if (exact == null) LumiaWindowsArc.tagBurst(images);
+            else if (!exact.isLowLight() && exact.controllerMatches(current) && exactBracketBackgroundCapture()) LumiaWindowsArc.tagExactBracket(images, exact);
+            else LumiaWindowsArc.rejectExactBracket(exact);
+        } else if (exact != null) LumiaWindowsArc.rejectExactBracket(exact);
         if( LumiaLivingImage.wanted && images.size() == 3 )
             LumiaLivingImage.tagJpeg(images.get(0));
         if( MyDebug.LOG )
@@ -3899,6 +3918,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
             success = saveImage(true, images, current_date, location);
         }
+        if (!success && exact != null) LumiaWindowsArc.rejectExactBracket(exact);
         return success;
     }
 
@@ -3975,12 +3995,28 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public boolean onRawBurstPictureTaken(List<RawImage> raw_images, Date current_date) {
+        return onRawBurstPictureTaken(raw_images, current_date, null);
+    }
+
+    @Override
+    public boolean onRawBurstPictureTaken(List<RawImage> raw_images, Date current_date, LumiaWindowsArc.ExactBracket exact) {
         if( MyDebug.LOG )
             Log.d(TAG, "onRawBurstPictureTaken");
         System.gc();
 
         LumiaWindowsArc.BracketFrame[] lowLight = LumiaWindowsArc.lowLightFrames;
-        if (lowLight != null && raw_images.size() == 2) {
+        if (exact != null) {
+            CameraController current = main_activity.getPreview().getCameraController();
+            if (!exact.controllerMatches(current) || !exactBracketBackgroundCapture() || (exact.isLowLight() ? lowLight == null || raw_images.size() != 2
+                    : raw_images.size() != 3 || !lumiaArcWantsRaw() || !(getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdrCapture)))
+                LumiaWindowsArc.rejectExactBracket(exact);
+            // Its packets were already copied under the controller-reader owner lock.
+            if (getRawPref() == RawPref.RAWPREF_JPEG_ONLY) {
+                for (RawImage raw : raw_images) raw.close();
+                return true;
+            }
+        }
+        if (exact == null && lowLight != null && raw_images.size() == 2) {
             LumiaWindowsArc.offerLowLightBurst(raw_images, lowLight);
             if (getRawPref() == RawPref.RAWPREF_JPEG_ONLY) {
                 for (RawImage raw : raw_images) raw.close();
@@ -3988,7 +4024,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             }
         }
 
-        if( lumiaArcWantsRaw() && (getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdrCapture) && raw_images.size() == 3 && raw_images.get(0).captureResult != null ) {
+        if( exact == null && lumiaArcWantsRaw() && (getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdrCapture) && raw_images.size() == 3 && raw_images.get(0).captureResult != null ) {
             List<android.media.Image> imgs = new ArrayList<>();
             List<android.hardware.camera2.CaptureResult> results = new ArrayList<>();
             for(RawImage r : raw_images) { imgs.add(r.getImage()); results.add(r.captureResult); }
@@ -4004,7 +4040,20 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         // currently we don't ever do post processing with RAW burst images, so just save them all
         boolean success = true;
         for(int i=0;i<raw_images.size() && success;i++) {
+            // RAW callbacks run on the UI thread. A destroyed activity cannot accept a new
+            // background request; do not rely on the legacy saver's unconditional true return.
+            if (exact != null && main_activity.isDestroyed()) {
+                LumiaWindowsArc.rejectExactBracket(exact);
+                for (int j = i; j < raw_images.size(); j++) raw_images.get(j).close();
+                return false;
+            }
             success = imageSaver.saveImageRaw(do_in_background, true, i, raw_images.get(i), current_date);
+            if (exact != null && !success) {
+                // A synchronous failing save closes its own attempted RAW in finally.
+                // Only the never-submitted remainder is still locally owned.
+                LumiaWindowsArc.rejectExactBracket(exact);
+                for (int j = i + 1; j < raw_images.size(); j++) raw_images.get(j).close();
+            }
         }
 
         if( MyDebug.LOG )

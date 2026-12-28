@@ -323,11 +323,15 @@ public abstract class CameraController {
 
         /** Only called if burst is requested.
          */
+        /** This shutter is an in-app background save, not an external capture intent. */
+        default boolean allowsExactBracketBackground() { return false; }
         void onBurstPictureTaken(List<byte[]> images);
+        default void onBurstPictureTaken(List<byte[]> images, net.sourceforge.opencamera.LumiaWindowsArc.ExactBracket exact) { onBurstPictureTaken(images); }
 
         /** Only called if burst is requested.
          */
         void onRawBurstPictureTaken(List<RawImage> raw_images);
+        default void onRawBurstPictureTaken(List<RawImage> raw_images, net.sourceforge.opencamera.LumiaWindowsArc.ExactBracket exact) { onRawBurstPictureTaken(raw_images); }
 
         /** Reports percentage progress for vendor camera extensions. Note that not all devices support this being called.
          */
