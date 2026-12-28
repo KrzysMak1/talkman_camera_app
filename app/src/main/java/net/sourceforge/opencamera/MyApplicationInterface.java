@@ -4005,6 +4005,11 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         boolean success = true;
         for(int i=0;i<raw_images.size() && success;i++) {
             success = imageSaver.saveImageRaw(do_in_background, true, i, raw_images.get(i), current_date);
+            if (!success) {
+                // The attempted RAW belongs to the failing saver (or rejected admission cleanup).
+                // Only wrappers never submitted to saveImageRaw are still ours.
+                RawSaveOwnership.releaseUnsubmitted(raw_images, i + 1, RawImage::close);
+            }
         }
 
         if( MyDebug.LOG )
