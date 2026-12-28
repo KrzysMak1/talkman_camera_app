@@ -7123,7 +7123,12 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
 
         final CameraController exactOwner = camera_controller;
+        final boolean exactBracketBackground = LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_bracket")
+                && applicationInterface.exactBracketBackgroundCapture();
         CameraController.PictureCallback pictureCallback = new CameraController.PictureCallback() {
+            @Override
+            public boolean allowsExactBracketBackground() { return exactBracketBackground; }
+
             private boolean success = false; // whether jpeg callback succeeded
             private boolean has_date = false;
             private Date current_date = null;
@@ -7329,12 +7334,19 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
 
             public void onBurstPictureTaken(List<byte[]> images) {
+                onBurstPictureTaken(images, null);
+            }
+
+            @Override
+            public void onBurstPictureTaken(List<byte[]> images, LumiaWindowsArc.ExactBracket exact) {
+                if (exact != null && (!exact.controllerMatches(exactOwner) || camera_controller != exactOwner))
+                    LumiaWindowsArc.rejectExactBracket(exact);
                 if( MyDebug.LOG )
                     Log.d(TAG, "onBurstPictureTaken");
                 initDate();
 
                 success = true;
-                if( !applicationInterface.onBurstPictureTaken(images, current_date, location) ) {
+                if( !applicationInterface.onBurstPictureTaken(images, current_date, location, exact) ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "applicationInterface.onBurstPictureTaken failed");
                     success = false;
@@ -7342,11 +7354,18 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
 
             public void onRawBurstPictureTaken(List<RawImage> raw_images) {
+                onRawBurstPictureTaken(raw_images, null);
+            }
+
+            @Override
+            public void onRawBurstPictureTaken(List<RawImage> raw_images, LumiaWindowsArc.ExactBracket exact) {
+                if (exact != null && (!exact.controllerMatches(exactOwner) || camera_controller != exactOwner))
+                    LumiaWindowsArc.rejectExactBracket(exact);
                 if( MyDebug.LOG )
                     Log.d(TAG, "onRawBurstPictureTaken");
                 initDate();
 
-                if( !applicationInterface.onRawBurstPictureTaken(raw_images, current_date) ) {
+                if( !applicationInterface.onRawBurstPictureTaken(raw_images, current_date, exact) ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "applicationInterface.onRawBurstPictureTaken failed");
                 }

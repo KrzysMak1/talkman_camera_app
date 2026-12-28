@@ -76,6 +76,8 @@ public final class LumiaWindowsArc {
         synchronized(lock) {
             ExactPhoto exact = exactJpegs.remove(data);
             if (exact != null) { exact.identity.cancel(); close(exact.packet); lock.notifyAll(); }
+            ExactBracket bracket = exactBracketJpegs.get(data);
+            if (bracket != null) rejectExactBracketLocked(bracket);
             Long id=jpegs.remove(data);
             if (id!=null) { close(packets.remove(id)); close(noFlash.remove(id)); }
         }
@@ -100,6 +102,145 @@ public final class LumiaWindowsArc {
 
     // Separate identity namespace; managed stills never use the mutable legacy serial.
     private static final java.util.LinkedHashMap<byte[], ExactPhoto> exactJpegs = new java.util.LinkedHashMap<>();
+    // Exact fast brackets use their own bounded namespace. No mutable legacy serial lookup.
+    private static final java.util.LinkedHashMap<byte[], ExactBracket> exactBracketJpegs = new java.util.LinkedHashMap<>();
+
+    public static final class ExactBracket {
+        private final LumiaBracketIdentity identity;
+        private final BracketFrame[] lowLightPlan;
+        private final long logSerial;
+        private final int mode;
+        private byte[] key;
+        private java.util.List<Packet> frames;
+        private boolean retired;
+
+        public ExactBracket(Object controller, Object session, Object jpegReader, Object rawReader,
+                            Object callback, java.util.List<?> requests, int sequence,
+                            BracketFrame[] lowLightPlan) {
+            identity = new LumiaBracketIdentity(controller, session, jpegReader, rawReader, callback, requests, sequence);
+            this.lowLightPlan = lowLightPlan == null ? null : lowLightPlan.clone();
+            mode = lowLightPlan == null ? 3 : 9;
+            synchronized (lock) { logSerial = serial; }
+        }
+
+        public boolean owner(Object camera, Object session, Object jpegReader, Object rawReader, Object callback) {
+            return identity.owner(camera, session, jpegReader, rawReader, callback);
+        }
+        public boolean controllerMatches(Object camera) { return identity.controller == camera; }
+        public boolean request(Object session, Object request) { return identity.request(session, request); }
+        public boolean sequence(Object session, int sequence) { return identity.sequence(session, sequence); }
+        public boolean isLowLight() { return mode == 9; }
+        public void jpeg(byte[] bytes, long timestamp) { identity.jpeg(bytes, timestamp); }
+    }
+
+    /** Caller holds lock. Never closes a list detached by the saver. */
+    private static void rejectExactBracketLocked(ExactBracket exact) {
+        if (exact == null) return;
+        exact.identity.reject();
+        exact.retired = true;
+        if (exact.key != null && exactBracketJpegs.get(exact.key) == exact) exactBracketJpegs.remove(exact.key);
+        if (exact.frames != null) {
+            for (Packet frame : exact.frames) close(frame);
+            exact.frames = null;
+        }
+        lock.notifyAll();
+    }
+
+    public static void rejectExactBracket(ExactBracket exact) {
+        synchronized (lock) { rejectExactBracketLocked(exact); }
+    }
+
+    /** Camera retirement preserves an already complete saver-owned packet list. */
+    public static void retireExactBracket(ExactBracket exact) {
+        synchronized (lock) {
+            if (exact == null || exact.retired) return;
+            if (exact.frames == null || !exact.identity.joined() || exact.key == null
+                    || exactBracketJpegs.get(exact.key) != exact) rejectExactBracketLocked(exact);
+        }
+    }
+
+    public static void tagExactBracket(java.util.List<byte[]> jpegs, ExactBracket exact) {
+        synchronized (lock) {
+            if (exact.retired || !exact.identity.matchesJpegs(jpegs) || exact.key != null) {
+                rejectExactBracketLocked(exact);
+                return;
+            }
+            while (exactBracketJpegs.size() >= 2)
+                rejectExactBracketLocked(exactBracketJpegs.values().iterator().next());
+            exact.key = jpegs.get(0);
+            if (exactBracketJpegs.containsKey(exact.key)) { rejectExactBracketLocked(exact); return; }
+            exactBracketJpegs.put(exact.key, exact);
+            lock.notifyAll();
+        }
+    }
+
+    /** Copies only this already-existing bracket's matching RAW/result wrappers. */
+    public static void offerExactBracket(java.util.List<RawImage> rawImages, ExactBracket exact) {
+        if (rawImages.size() != exact.identity.size()) { rejectExactBracket(exact); return; }
+        synchronized (lock) {
+            if (exact.retired || exact.frames != null) return;
+            for (RawImage raw : rawImages) {
+                if (raw == null || raw.captureResult == null || !"0".equals(raw.cameraId)) {
+                    rejectExactBracketLocked(exact); return;
+                }
+                CaptureResult result = raw.captureResult;
+                Long ns = result.get(CaptureResult.SENSOR_TIMESTAMP);
+                long imageNs;
+                try { imageNs = raw.getImage().getTimestamp(); }
+                catch (RuntimeException e) { rejectExactBracketLocked(exact); return; }
+                exact.identity.raw(result.getRequest(), result.getSequenceId(), imageNs, ns == null ? 0 : ns);
+            }
+            if (exact.identity.rejected()) { rejectExactBracketLocked(exact); return; }
+        }
+        java.util.List<Packet> frames = new java.util.ArrayList<>(rawImages.size());
+        try {
+            for (int i = 0; i < rawImages.size(); i++) {
+                RawImage raw = rawImages.get(i);
+                Packet frame = makePacket(raw.getImage(), raw.captureResult, raw.cameraId, exact.logSerial,
+                        exact.lowLightPlan == null ? 0 : exact.lowLightPlan[i].iso);
+                frames.add(frame);
+                if (frame.failed || frame.fd == null) {
+                    for (Packet q : frames) close(q);
+                    rejectExactBracket(exact);
+                    return;
+                }
+            }
+        } catch (RuntimeException e) {
+            for (Packet q : frames) close(q);
+            rejectExactBracket(exact);
+            return;
+        }
+        synchronized (lock) {
+            if (!exact.retired && !exact.identity.rejected() && exact.frames == null) exact.frames = frames;
+            else for (Packet q : frames) close(q);
+            lock.notifyAll();
+        }
+    }
+
+    /** Saver takes ownership once; no camera/reader lifetime crosses this point. */
+    private static java.util.List<Packet> takeExactBracket(ExactBracket exact, java.util.List<byte[]> jpegs, int mode) {
+        synchronized (lock) {
+            final long start = android.os.SystemClock.elapsedRealtime();
+            while (!exact.retired && exactBracketJpegs.get(jpegs.get(0)) == exact
+                    && !exact.identity.rejected() && exact.frames == null) {
+                long remaining = 8000L - (android.os.SystemClock.elapsedRealtime() - start);
+                if (remaining <= 0) break;
+                try { lock.wait(Math.min(200L, remaining)); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+            }
+            if (exact.retired || exact.mode != mode || exactBracketJpegs.get(jpegs.get(0)) != exact
+                    || exact.frames == null || !exact.identity.joined() || !exact.identity.matchesJpegs(jpegs)) {
+                rejectExactBracketLocked(exact);
+                return null;
+            }
+            exactBracketJpegs.remove(exact.key);
+            java.util.List<Packet> frames = exact.frames;
+            exact.frames = null;
+            exact.retired = true;
+            return frames;
+        }
+    }
+
     private static final class ExactPhoto {
         final LumiaPrimaryArcIdentity identity;
         final long logSerial;
@@ -757,17 +898,22 @@ public final class LumiaWindowsArc {
      *  the JPEG (EXIF of the base frame) or null to keep the app's own HDR. */
     public static byte[] processHdr(Context context, java.util.List<byte[]> jpegs) {
         if (jpegs.size() != 3) return null;
-        Long s = burstJpegs.remove(jpegs.get(0));
+        ExactBracket exact;
+        synchronized (lock) { exact = exactBracketJpegs.get(jpegs.get(0)); }
+        Long s = exact != null ? Long.valueOf(exact.logSerial) : burstJpegs.remove(jpegs.get(0));
         if (s == null) return null;
         long start = System.currentTimeMillis();
         java.util.List<Packet> list;
-        synchronized (lock) {
-            list = bursts.get(s);
-            while (list == null && System.currentTimeMillis() - start < 8000) {
-                try { lock.wait(200); } catch (InterruptedException e) { return null; }
+        if (exact != null) list = takeExactBracket(exact, jpegs, 3);
+        else {
+            synchronized (lock) {
                 list = bursts.get(s);
+                while (list == null && System.currentTimeMillis() - start < 8000) {
+                    try { lock.wait(200); } catch (InterruptedException e) { return null; }
+                    list = bursts.get(s);
+                }
+                bursts.remove(s);
             }
-            bursts.remove(s);
         }
         if (list == null || list.size() != 3) { Log.w(TAG, "HDR_FALLBACK capture=" + s + " no RAW bracket"); return null; }
         for (Packet p : list) if (p.failed || p.fd == null) { for (Packet q : list) close(q); Log.w(TAG, "HDR_FALLBACK capture=" + s + " RAW failed"); return null; }
@@ -811,11 +957,14 @@ public final class LumiaWindowsArc {
     }
 
     static byte[] processLowLight(Context context, java.util.List<byte[]> jpegs) {
-        Long capture = burstJpegs.remove(jpegs.get(0));
+        ExactBracket exact;
+        synchronized (lock) { exact = exactBracketJpegs.get(jpegs.get(0)); }
+        Long capture = exact != null ? Long.valueOf(exact.logSerial) : burstJpegs.remove(jpegs.get(0));
         if (capture == null) return null;
         long start = System.currentTimeMillis();
         java.util.List<Packet> list;
-        synchronized (lock) {
+        if (exact != null) list = takeExactBracket(exact, jpegs, 9);
+        else synchronized (lock) {
             while ((list = bursts.remove(capture)) == null && System.currentTimeMillis() - start < 8000) {
                 try { lock.wait(200); }
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
