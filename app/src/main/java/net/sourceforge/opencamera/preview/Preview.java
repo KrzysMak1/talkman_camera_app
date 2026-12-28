@@ -7140,6 +7140,42 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
 
             @Override
+            public boolean isPrimaryTerminalOwner(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                return camera_controller == exactOwner && exact.controllerMatches(exactOwner) && !app_is_paused;
+            }
+
+            @Override
+            public boolean isPrimaryCapturePending(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                return isPrimaryTerminalOwner(exact) && phase == PHASE_TAKING_PHOTO;
+            }
+
+            @Override
+            public boolean onPrimaryCaptureTimedOut(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                if (!isPrimaryTerminalOwner(exact)) return true;
+                preview_started_state = PREVIEW_NOT_STARTED;
+                remaining_repeat_photos = 0;
+                if (success) applicationInterface.onPictureCompleted();
+                else {
+                    count_cameraTakePicture--;
+                    applicationInterface.onPhotoError();
+                }
+                // The old camera session is not yet closed: do not issue AF/camera commands here.
+                focus_shot.drop();
+                phase = PHASE_NORMAL;
+                applicationInterface.cameraInOperation(false, false);
+                return true;
+            }
+
+            @Override
+            public void onPrimaryTimeoutRecovered(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                if (isPrimaryTerminalOwner(exact) && phase == PHASE_NORMAL
+                        && preview_started_state == PREVIEW_NOT_STARTED) {
+                    lumiaAssureAbort();
+                    onPrimaryRawLeaseReleased(exact);
+                }
+            }
+
+            @Override
             public boolean onPrimarySessionClosed(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact, boolean recoverNow) {
                 if (!exact.controllerMatches(exactOwner) || camera_controller != exactOwner) return true;
                 preview_started_state = PREVIEW_NOT_STARTED;

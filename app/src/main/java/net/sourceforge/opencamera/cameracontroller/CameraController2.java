@@ -447,6 +447,9 @@ public class CameraController2 extends CameraController {
     // requested until createPictureImageReader() really replaces them.
     private ImageReader isolationJpeg, isolationRaw;
     private boolean isolationNeedsRefresh;
+    // Only an untouched reader generation can arm the selected still timeout.
+    private boolean isolationFresh, isolationFreshReserved;
+    private net.sourceforge.opencamera.LumiaPrimaryArcIdentity freshIsolationCapture;
     // RAWs of non-exact stills from those readers: never refresh while one is still open.
     private final List<RawImage> isolationHeldRaws = new ArrayList<>(); // background_camera_lock
     private PrimaryRefresh pendingPrimaryRefresh; // background_camera_lock
@@ -454,6 +457,29 @@ public class CameraController2 extends CameraController {
     private final net.sourceforge.opencamera.LumiaRawLeaseRegistry exactRawLeases =
             new net.sourceforge.opencamera.LumiaRawLeaseRegistry(); // background_camera_lock
     private PrimaryRawRecovery waitingPrimaryRawLease; // background_camera_lock
+    private PrimaryTimeout armedPrimaryTimeout, pendingPrimaryTimeout; // background_camera_lock
+    private Handler primaryTimeoutUi;
+    private Runnable primaryTimeoutWatchdog;
+    private static final long PRIMARY_TIMEOUT_MS = 15000L;
+
+    private static final class PrimaryTimeout {
+        final net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact;
+        final CameraDevice camera;
+        final CameraCaptureSession session;
+        final ImageReader jpeg, raw;
+        final PictureCallback picture;
+        final ErrorCallback error;
+        final net.sourceforge.opencamera.LumiaPrimaryTimeoutGate deadlineGate;
+        boolean handled;
+        PrimaryTimeout(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact, CameraDevice camera,
+                       CameraCaptureSession session, ImageReader jpeg, ImageReader raw,
+                       PictureCallback picture, ErrorCallback error, long deadline) {
+            this.exact = exact; this.camera = camera; this.session = session;
+            this.jpeg = jpeg; this.raw = raw; this.picture = picture; this.error = error;
+            this.deadlineGate = new net.sourceforge.opencamera.LumiaPrimaryTimeoutGate(exact, deadline);
+        }
+    }
+
 
     private static final class PrimaryRawRecovery {
         final Object epoch;
@@ -515,6 +541,120 @@ public class CameraController2 extends CameraController {
         boolean isCurrent();
         void onReady();
         void onFailed();
+    }
+
+    /** Caller holds background_camera_lock. */
+    private void clearPrimaryTimeoutWatchdog() {
+        if (armedPrimaryTimeout != null) armedPrimaryTimeout.deadlineGate.cancel();
+        if (primaryTimeoutUi != null && primaryTimeoutWatchdog != null)
+            primaryTimeoutUi.removeCallbacks(primaryTimeoutWatchdog);
+        primaryTimeoutUi = null;
+        primaryTimeoutWatchdog = null;
+        armedPrimaryTimeout = null;
+    }
+
+    /** Only the actual submitted exact still on an untouched isolation generation can arm this. */
+    private void armPrimaryTimeout(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+        clearPrimaryTimeoutWatchdog();
+        final PrimaryTimeout timeout = new PrimaryTimeout(exact, camera, captureSession, imageReader, imageReaderRaw,
+                picture_cb, take_picture_error_cb, SystemClock.elapsedRealtime() + PRIMARY_TIMEOUT_MS);
+        armedPrimaryTimeout = timeout;
+        primaryTimeoutUi = new Handler(Looper.getMainLooper());
+        primaryTimeoutWatchdog = () -> primaryTimeoutReached(timeout);
+        primaryTimeoutUi.postDelayed(primaryTimeoutWatchdog, PRIMARY_TIMEOUT_MS);
+    }
+
+    private void primaryTimeoutReached(PrimaryTimeout timeout) {
+        if (!timeout.picture.isPrimaryCapturePending(timeout.exact)) {
+            synchronized (background_camera_lock) {
+                if (armedPrimaryTimeout == timeout) clearPrimaryTimeoutWatchdog();
+            }
+            return;
+        }
+        final RawImage controllerRaw;
+        synchronized (background_camera_lock) {
+            if (armedPrimaryTimeout != timeout) return;
+            if (freshIsolationCapture != timeout.exact || !currentPrimaryOwner(timeout.exact)
+                    || camera != timeout.camera || captureSession != timeout.session
+                    || imageReader != timeout.jpeg || imageReaderRaw != timeout.raw || app_is_paused) {
+                clearPrimaryTimeoutWatchdog();
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            long remaining = timeout.deadlineGate.remainingMs(now);
+            if (remaining > 0) {
+                primaryTimeoutUi.postDelayed(primaryTimeoutWatchdog, remaining);
+                return;
+            }
+            if (!timeout.deadlineGate.claim(primaryIdentity, now)) {
+                clearPrimaryTimeoutWatchdog();
+                return;
+            }
+            clearPrimaryTimeoutWatchdog();
+            pendingPrimaryTimeout = timeout;
+            isolationSessionFenced = true;
+            // No new app/saver transfer after this claim. Already detached RAW is tracked separately.
+            controllerRaw = pending_raw_image;
+            pending_raw_image = null;
+            picture_cb = null;
+            take_picture_error_cb = null;
+            jpeg_todo = raw_todo = done_all_captures = false;
+            if (onRawImageAvailableListener != null) onRawImageAvailableListener.clear();
+            cancelPrimaryIdentity();
+            primaryIdentity = null;
+            isolationFresh = isolationFreshReserved = false;
+            freshIsolationCapture = null;
+            requestIsolationRefresh();
+        }
+        if (controllerRaw != null) controllerRaw.close();
+        timeout.handled = timeout.picture.onPrimaryCaptureTimedOut(timeout.exact);
+        // UI terminal is bounded independently of the camera handler. Do not retire readers while
+        // a result callback already executing on CameraBackground may still own the old session.
+        final Handler background = handler;
+        if (background == null || !background.post(() -> new Handler(Looper.getMainLooper()).post(
+                () -> finishPrimaryTimeout(timeout)))) {
+            Log.w(TAG, "exact primary timeout: camera callback drain unavailable; recovery quarantined");
+        }
+    }
+
+    private void finishPrimaryTimeout(PrimaryTimeout timeout) {
+        if (!timeout.picture.isPrimaryTerminalOwner(timeout.exact)) {
+            synchronized (background_camera_lock) {
+                if (pendingPrimaryTimeout == timeout) pendingPrimaryTimeout = null;
+            }
+            return;
+        }
+        final PrimaryRawRecovery recovery;
+        synchronized (background_camera_lock) {
+            if (pendingPrimaryTimeout != timeout) return;
+            if (camera != timeout.camera || captureSession != timeout.session
+                    || imageReader != timeout.jpeg || imageReaderRaw != timeout.raw || app_is_paused) {
+                pendingPrimaryTimeout = null;
+                return;
+            }
+            Object closedEpoch = closeCaptureSession();
+            // The W13 hyperfocal helper can have altered preview-builder focus settings.
+            // Restore its saved state after old session close, before fresh preview starts.
+            if (lumiaHyperfocalTarget != null) {
+                lumiaRestoreFocus();
+                if (previewBuilder != null) {
+                    camera_settings.setFocusMode(previewBuilder);
+                    camera_settings.setFocusDistance(previewBuilder);
+                }
+            }
+            recovery = outstandingExactRaw(timeout.raw)
+                    ? new PrimaryRawRecovery(closedEpoch, camera, timeout.raw) : null;
+            waitingPrimaryRawLease = recovery;
+            if (recovery != null) recovery.resume = () -> {
+                if (timeout.handled) timeout.picture.onPrimaryTimeoutRecovered(timeout.exact);
+                else if (timeout.error != null) timeout.error.onError();
+            };
+        }
+        if (recovery != null) maybeResumePrimaryRawRecovery();
+        else if (timeout.picture.isPrimaryTerminalOwner(timeout.exact)) {
+            if (timeout.handled) timeout.picture.onPrimaryTimeoutRecovered(timeout.exact);
+            else if (timeout.error != null) timeout.error.onError();
+        }
     }
 
     // Caller holds background_camera_lock.
@@ -1069,6 +1209,8 @@ public class CameraController2 extends CameraController {
                         exact = entryExact;
                         exactCallback = picture_cb;
                         LumiaWindowsArc.cancelExact(exact);
+                        clearPrimaryTimeoutWatchdog();
+                        freshIsolationCapture = null;
                         primaryIdentity = null;
                         detached = true;
                         raw_todo = false;
@@ -2582,6 +2724,10 @@ public class CameraController2 extends CameraController {
             primarySetupEpoch = new Object();
             if (pendingPrimaryRefresh != preserve) pendingPrimaryRefresh = null;
             waitingPrimaryRawLease = null; // explicit close invalidates deferred UI recovery
+            clearPrimaryTimeoutWatchdog();
+            pendingPrimaryTimeout = null;
+            isolationFresh = isolationFreshReserved = false;
+            freshIsolationCapture = null;
             cancelPrimaryIdentity();
             lumiaNrExposureTrace = null;
             if( captureSession != null ) {
@@ -2734,6 +2880,10 @@ public class CameraController2 extends CameraController {
     private void closePictureImageReader() {
         synchronized (background_camera_lock) {
             waitingPrimaryRawLease = null; // explicit reader lifecycle cancels deferred UI recovery
+            clearPrimaryTimeoutWatchdog();
+            pendingPrimaryTimeout = null;
+            isolationFresh = isolationFreshReserved = false;
+            freshIsolationCapture = null;
             cancelPrimaryIdentity();
             if (zslPending != null) {
                 handler.removeCallbacks(zslPending);
@@ -5349,6 +5499,8 @@ public class CameraController2 extends CameraController {
         synchronized (background_camera_lock) {
             isolationJpeg = isolationRaw = null;
             isolationNeedsRefresh = false;
+            isolationFresh = isolationFreshReserved = false;
+            freshIsolationCapture = null;
             isolationHeldRaws.clear();
             if ("talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
                     && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary_isolate")
@@ -5358,6 +5510,7 @@ public class CameraController2 extends CameraController {
                     && max_raw_images >= 2) {
                 isolationJpeg = imageReader;
                 isolationRaw = imageReaderRaw;
+                isolationFresh = true;
             }
         }
     }
@@ -5492,6 +5645,8 @@ public class CameraController2 extends CameraController {
                     // Unexpected session terminal may have claimed this still while its RAW callback ran.
                     if (!currentPrimaryOwner(completingExact) || !done_all_captures || jpeg_todo || raw_todo) return;
                     requestIsolationRefresh();
+                    clearPrimaryTimeoutWatchdog();
+                    freshIsolationCapture = null;
                     cb = picture_cb;
                     picture_cb = null;
                     resetLumiaBracket();
@@ -7041,6 +7196,10 @@ public class CameraController2 extends CameraController {
                         final RawImage controllerRaw;
                         final PrimaryRawRecovery recovery;
                         synchronized (background_camera_lock) {
+                            if (pendingPrimaryTimeout != null && pendingPrimaryTimeout.session == session) {
+                                super.onClosed(session);
+                                return;
+                            }
                             // Explicit/superseded close invalidated the setup epoch before session.close().
                             if (!ownsSetup() || captureSession != session) {
                                 super.onClosed(session);
@@ -7076,6 +7235,9 @@ public class CameraController2 extends CameraController {
                             interrupted = pending != null && (pending.oldSession == session || pending == refresh)
                                     ? pending : null;
                             setupWasPending = !setupDelivered && runnable != null && on_failed != null;
+                            clearPrimaryTimeoutWatchdog();
+                            isolationFresh = isolationFreshReserved = false;
+                            freshIsolationCapture = null;
                             cancelPrimaryIdentity();
                             if (closedExact != null) primaryIdentity = null;
                             clearCoherentPreviewExposure();
@@ -7509,6 +7671,10 @@ public class CameraController2 extends CameraController {
             primarySetupEpoch = new Object();
             pendingPrimaryRefresh = null;
             waitingPrimaryRawLease = null;
+            clearPrimaryTimeoutWatchdog();
+            pendingPrimaryTimeout = null;
+            isolationFresh = isolationFreshReserved = false;
+            freshIsolationCapture = null;
             cancelPrimaryIdentity();
             if (close_capture_session) dropLumiaSettleWait();
             lumiaViewfinderPaused = true;
@@ -8303,7 +8469,14 @@ public class CameraController2 extends CameraController {
                                 ((RequestTagObject) capture.getTag()).managedPrimary = true;
                                 primaryIdentity = new net.sourceforge.opencamera.LumiaPrimaryArcIdentity(this, exactBuiltSession,
                                         exactBuiltJpeg, exactBuiltRaw, capture, exactBuiltCallback);
+                                if (isolationFreshReserved && isolationJpeg == imageReader && isolationRaw == imageReaderRaw
+                                        && !isolationRawHeld()) freshIsolationCapture = primaryIdentity;
+                                isolationFreshReserved = false;
                                 primaryIdentity.submitted(captureSession.capture(capture, previewCaptureCallback, handler));
+                                if (freshIsolationCapture == primaryIdentity && !primaryIdentity.cancelled()
+                                        && autofocus_cb == null && state == STATE_NORMAL && lumia_fnf_request == null
+                                        && picture_cb != null && take_picture_error_cb != null)
+                                    armPrimaryTimeout(primaryIdentity);
                             } else {
                                 captureSession.capture(capture, previewCaptureCallback, handler);
                             }
@@ -9599,12 +9772,12 @@ public class CameraController2 extends CameraController {
     
     public boolean primaryRefreshPending() {
         synchronized (background_camera_lock) {
-            return pendingPrimaryRefresh != null || waitingPrimaryRawLease != null;
+            return pendingPrimaryRefresh != null || waitingPrimaryRawLease != null || pendingPrimaryTimeout != null;
         }
     }
 
     public boolean primaryRawRecoveryPending() {
-        synchronized (background_camera_lock) { return waitingPrimaryRawLease != null; }
+        synchronized (background_camera_lock) { return waitingPrimaryRawLease != null || pendingPrimaryTimeout != null; }
     }
 
     /** Refresh before the next actual shutter's AF/AE path, never while a DNG saver owns an Image. */
@@ -9747,6 +9920,10 @@ public class CameraController2 extends CameraController {
                 return;
             }
             if (zslHistory != null && zslTime == 0) zslPress(0);
+            isolationFreshReserved = isolationFresh && isolationJpeg == imageReader
+                    && isolationRaw == imageReaderRaw && !isolationRawHeld();
+            isolationFresh = false;
+            freshIsolationCapture = null;
             cancelPrimaryIdentity();
             primaryIdentity = null;
             this.picture_cb = picture;
@@ -10299,7 +10476,8 @@ public class CameraController2 extends CameraController {
             final net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact;
             synchronized (background_camera_lock) {
                 if (isolationSessionFenced && (session != captureSession
-                        || pendingPrimaryRefresh != null && session == pendingPrimaryRefresh.oldSession)) return;
+                        || pendingPrimaryRefresh != null && session == pendingPrimaryRefresh.oldSession
+                        || pendingPrimaryTimeout != null && session == pendingPrimaryTimeout.session)) return;
                 Object tag = request.getTag();
                 if (tag instanceof RequestTagObject && ((RequestTagObject) tag).managedPrimary) {
                     exact = primaryIdentity;
