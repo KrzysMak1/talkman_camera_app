@@ -21,6 +21,11 @@ public class RawImage {
     public final android.hardware.camera2.CaptureResult captureResult;
     public final String cameraId;
     final android.media.ImageReader sourceReader;
+    private volatile net.sourceforge.opencamera.LumiaPrimaryArcIdentity primaryLease;
+
+    void attachPrimaryLease(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+        primaryLease = exact;
+    }
 
     public RawImage(DngCreator dngCreator, Image image) {
         this(dngCreator, image, null, null);
@@ -92,5 +97,7 @@ public class RawImage {
             Log.d(TAG, "close");
         image.close();
         dngCreator.close();
+        net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact = primaryLease;
+        if (exact != null) exact.acknowledgeRawClosed(this);
     }
 }

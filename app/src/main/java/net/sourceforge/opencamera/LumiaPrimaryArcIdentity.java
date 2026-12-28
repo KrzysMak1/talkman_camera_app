@@ -10,6 +10,9 @@ public final class LumiaPrimaryArcIdentity {
     private long resultNs, jpegNs;
     private boolean cancelled;
     private boolean resultDispatched, completionDispatched;
+    private Object deliveredRaw;
+    private boolean deliveredRawClosed;
+    private Runnable rawClosedListener;
 
     public LumiaPrimaryArcIdentity(Object controller, Object session, Object jpegReader,
                                   Object rawReader, Object request, Object callback) {
@@ -80,6 +83,41 @@ public final class LumiaPrimaryArcIdentity {
             return false;
         completionDispatched = true;
         return true;
+    }
+
+    /** Separate from renderer acceptance; records the actual ordinary callback's source lease. */
+    public synchronized void deliveredRaw(Object c, Object s, Object j, Object r, Object cb, Object value) {
+        if (owner(c,s,j,r,cb) && value != null && deliveredRaw == null) deliveredRaw = value;
+    }
+
+    /** Called only after the actual JPEG-only RawImage has been closed by the application. */
+    public void acknowledgeRawClosed(Object value) {
+        final Runnable released;
+        synchronized (this) {
+            if (value == null || deliveredRaw != value || deliveredRawClosed) return;
+            deliveredRawClosed = true;
+            released = rawClosedListener;
+            rawClosedListener = null;
+        }
+        if (released != null) released.run();
+    }
+
+    public synchronized boolean rawLeaseOutstanding() {
+        return deliveredRaw != null && !deliveredRawClosed;
+    }
+
+    /** One actual lease-close witness. Never invoke under the token monitor. */
+    public void whenRawClosed(Runnable released) {
+        boolean now;
+        synchronized (this) {
+            now = deliveredRaw == null || deliveredRawClosed;
+            if (!now && rawClosedListener == null) rawClosedListener = released;
+        }
+        if (now) released.run();
+    }
+
+    public synchronized boolean exactRawClosed() {
+        return raw != null && raw == deliveredRaw && deliveredRawClosed;
     }
 
     public synchronized boolean jpegMatches(byte[] value) {

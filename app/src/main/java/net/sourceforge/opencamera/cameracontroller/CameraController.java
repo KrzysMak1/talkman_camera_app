@@ -304,6 +304,9 @@ public abstract class CameraController {
         void onStarted(); // called immediately before we start capturing the picture
 
         void onCompleted(); // called after all relevant on*PictureTaken() callbacks have been called and returned
+        /** Returns true when the UI handled an exact still's unexpected session terminal. */
+        default boolean onPrimarySessionClosed(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact, boolean recoverNow) { return false; }
+        default void onPrimaryRawLeaseReleased(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { }
 
         void onPictureTaken(byte[] data);
         default void onPictureTaken(byte[] data, net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { onPictureTaken(data); }
@@ -354,6 +357,7 @@ public abstract class CameraController {
 
     public interface ErrorCallback {
         void onError();
+        default void onPreviewSessionClosed() { onError(); }
     }
 
     public static class Face {

@@ -3935,6 +3935,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             else LumiaWindowsArc.cancelExact(exact);
             if (jpegOnly) {
                 raw_image.close();
+                exact.acknowledgeRawClosed(raw_image);
                 return true;
             }
         } else if (arcEligible) {
