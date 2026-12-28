@@ -7120,8 +7120,28 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
 
             @Override
+            public boolean isPrimaryTerminalOwner(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                return camera_controller == exactOwner && exact.controllerMatches(exactOwner) && !app_is_paused;
+            }
+
+            @Override
+            public boolean isPrimaryCapturePending(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                return isPrimaryTerminalOwner(exact) && phase == PHASE_TAKING_PHOTO;
+            }
+
+            @Override
             public boolean onPrimarySessionClosed(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact, boolean recoverNow) {
-                if (!exact.controllerMatches(exactOwner) || camera_controller != exactOwner) return true;
+                return finishPrimaryTerminal(exact, recoverNow, true);
+            }
+
+            @Override
+            public boolean onPrimaryCaptureTimedOut(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                return finishPrimaryTerminal(exact, false, false);
+            }
+
+            private boolean finishPrimaryTerminal(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact,
+                                                  boolean recoverNow, boolean sessionClosed) {
+                if (!isPrimaryTerminalOwner(exact)) return true;
                 preview_started_state = PREVIEW_NOT_STARTED;
                 remaining_repeat_photos = 0;
                 if (success) applicationInterface.onPictureCompleted();
@@ -7129,7 +7149,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     count_cameraTakePicture--;
                     applicationInterface.onPhotoError();
                 }
-                lumiaAssureAbort();
+                if (sessionClosed) lumiaAssureAbort();
+                else focus_shot.drop(); // timeout owns the still, but the old session is not closed yet
                 phase = PHASE_NORMAL;
                 applicationInterface.cameraInOperation(false, false);
                 if (recoverNow) startCameraPreview(false, null);
@@ -7139,8 +7160,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             @Override
             public void onPrimaryRawLeaseReleased(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
                 if (exact.controllerMatches(exactOwner) && camera_controller == exactOwner && !app_is_paused
-                        && phase == PHASE_NORMAL && preview_started_state == PREVIEW_NOT_STARTED)
+                        && phase == PHASE_NORMAL && preview_started_state == PREVIEW_NOT_STARTED) {
+                    lumiaAssureAbort();
                     startCameraPreview(false, null);
+                }
             }
 
             public void onCompleted() {

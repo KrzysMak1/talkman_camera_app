@@ -306,6 +306,9 @@ public abstract class CameraController {
         void onCompleted(); // called after all relevant on*PictureTaken() callbacks have been called and returned
         /** Returns true when the UI handled an exact still's unexpected session terminal. */
         default boolean onPrimarySessionClosed(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact, boolean recoverNow) { return false; }
+        default boolean isPrimaryTerminalOwner(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { return false; }
+        default boolean isPrimaryCapturePending(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { return false; }
+        default boolean onPrimaryCaptureTimedOut(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { return false; }
         default void onPrimaryRawLeaseReleased(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { }
 
         void onPictureTaken(byte[] data);
