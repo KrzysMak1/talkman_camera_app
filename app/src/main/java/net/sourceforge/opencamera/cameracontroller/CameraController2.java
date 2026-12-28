@@ -434,6 +434,12 @@ public class CameraController2 extends CameraController {
         }
     }
 
+    // Caller holds background_camera_lock. ARC cancellation alone does not revoke native still ownership.
+    private boolean currentPrimaryOwner(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+        return exact != null && primaryIdentity == exact
+                && exact.owner(this, captureSession, imageReader, imageReaderRaw, picture_cb);
+    }
+
     private boolean exactPrimaryEligible() {
         return "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
                 && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary")
@@ -653,6 +659,7 @@ public class CameraController2 extends CameraController {
      */
     private static class RequestTagObject {
         private RequestTagType type;
+        private boolean managedPrimary; // permanently marks the submitted ordinary request, under background_camera_lock
 
         private RequestTagObject(RequestTagType type) {
             this.type = type;
@@ -5237,12 +5244,15 @@ public class CameraController2 extends CameraController {
         }
     }
 
-    private void checkImagesCompleted() {
+    private void checkImagesCompleted() { checkImagesCompleted(null); }
+
+    private void checkImagesCompleted(net.sourceforge.opencamera.LumiaPrimaryArcIdentity expected) {
         if( MyDebug.LOG )
             Log.d(TAG, "checkImagesCompleted");
         boolean completed = false;
         boolean take_pending_raw = false;
         synchronized( background_camera_lock ) {
+            if (expected != null && !currentPrimaryOwner(expected)) return;
             if( !done_all_captures  ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "still waiting for captures");
@@ -7907,6 +7917,7 @@ public class CameraController2 extends CameraController {
                             if (exactPrimaryEligible() && exactBuiltSession == captureSession
                                     && exactBuiltJpeg == imageReader && exactBuiltRaw == imageReaderRaw
                                     && exactBuiltCallback == picture_cb) {
+                                ((RequestTagObject) capture.getTag()).managedPrimary = true;
                                 primaryIdentity = new net.sourceforge.opencamera.LumiaPrimaryArcIdentity(this, exactBuiltSession,
                                         exactBuiltJpeg, exactBuiltRaw, capture, exactBuiltCallback);
                                 primaryIdentity.submitted(captureSession.capture(capture, previewCaptureCallback, handler));
@@ -9794,13 +9805,20 @@ public class CameraController2 extends CameraController {
         public void onCaptureCompleted(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull TotalCaptureResult result) {
             // Receipt time must precede any trace/synchronization work.
             final long coherentReceiptNs = coherentExposureOverlay ? SystemClock.elapsedRealtimeNanos() : 0L;
+            final net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact;
             synchronized (background_camera_lock) {
-                if (primaryIdentity != null && primaryIdentity.request(session, request)) {
+                Object tag = request.getTag();
+                if (tag instanceof RequestTagObject && ((RequestTagObject) tag).managedPrimary) {
+                    exact = primaryIdentity;
+                    if (!currentPrimaryOwner(exact) || captureSession != session
+                            || !exact.claimResultDispatch(primaryIdentity, CameraController2.this, session,
+                                    imageReader, imageReaderRaw, request, picture_cb, result.getSequenceId()))
+                        return;
                     Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
-                    primaryIdentity.result(session, request, result.getSequenceId(), result,
+                    exact.result(session, request, result.getSequenceId(), result,
                             timestamp == null ? 0L : timestamp);
-                    if (primaryIdentity.cancelled()) LumiaWindowsArc.cancelExact(primaryIdentity);
-                }
+                    if (exact.cancelled()) LumiaWindowsArc.cancelExact(exact);
+                } else exact = null;
             }
             /*if( MyDebug.LOG )
                 Log.d(TAG, "onCaptureCompleted");*/
@@ -9875,7 +9893,7 @@ public class CameraController2 extends CameraController {
                 }
             }
             process(request, result);
-            processCompleted(session, request, result);
+            processCompleted(session, request, result, exact);
             if (zslStandard && request.getTag() == null) sampleZsl(session, result);
             super.onCaptureCompleted(session, request, result); // API docs say this does nothing, but call it just to be safe (as with Google Camera)
         }
@@ -10630,7 +10648,10 @@ public class CameraController2 extends CameraController {
 
         /** Passes the capture result to the RAW onImageAvailableListener, if it exists.
          */
-        private void handleRawCaptureResult(CaptureResult result) {
+        private void handleRawCaptureResult(CaptureResult result) { handleRawCaptureResult(result, null); }
+
+        private void handleRawCaptureResult(CaptureResult result,
+                                            net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
             //test_wait_capture_result = true;
             if( test_wait_capture_result ) {
                 // For RAW capture, we require the capture result before creating DngCreator
@@ -10653,7 +10674,12 @@ public class CameraController2 extends CameraController {
                 }
             }
 
-            if( onRawImageAvailableListener != null ) {
+            if (exact != null) {
+                synchronized (background_camera_lock) {
+                    if (currentPrimaryOwner(exact) && onRawImageAvailableListener != null)
+                        onRawImageAvailableListener.setCaptureResult(result);
+                }
+            } else if( onRawImageAvailableListener != null ) {
                 onRawImageAvailableListener.setCaptureResult(result);
             }
         }
@@ -10671,7 +10697,11 @@ public class CameraController2 extends CameraController {
 
         /** This should be called when a capture result corresponds to a capture that has completed.
          */
-        private void handleCaptureCompleted(CameraCaptureSession session, CaptureResult result) {
+        private void handleCaptureCompleted(CameraCaptureSession session, CaptureResult result,
+                                            net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+            if (exact != null) synchronized (background_camera_lock) {
+                if (!currentPrimaryOwner(exact) || captureSession != session) return;
+            }
             if( MyDebug.LOG )
                 Log.d(TAG, "capture request completed");
             test_capture_results++;
@@ -10686,7 +10716,7 @@ public class CameraController2 extends CameraController {
                 lumiaFreshFlashStill = false;
             }
 
-            handleRawCaptureResult(result);
+            handleRawCaptureResult(result, exact);
 
             // actual parsing of image data is done in the imageReader's OnImageAvailableListener()
             // need to cancel the autofocus, and restart the preview after taking the photo
@@ -10750,10 +10780,12 @@ public class CameraController2 extends CameraController {
                 }
             }
 
-            callCheckImagesCompleted();
+            callCheckImagesCompleted(exact);
         }
 
-        private void callCheckImagesCompleted() {
+        private void callCheckImagesCompleted() { callCheckImagesCompleted(null); }
+
+        private void callCheckImagesCompleted(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
             // Important that we only call the picture onCompleted callback after we've received the capture request, so
             // we need to check if we already received all the images.
             // Also needs to be run on UI thread.
@@ -10766,18 +10798,25 @@ public class CameraController2 extends CameraController {
                     if( MyDebug.LOG )
                         Log.d(TAG, "processCompleted UI thread call checkImagesCompleted()");
                     synchronized( background_camera_lock ) {
+                        if (exact != null && (!currentPrimaryOwner(exact)
+                                || !exact.claimCompletionDispatch(primaryIdentity, CameraController2.this,
+                                        captureSession, imageReader, imageReaderRaw, picture_cb))) return;
                         done_all_captures = true;
                         if( MyDebug.LOG )
                             Log.d(TAG, "done all captures");
                     }
-                    checkImagesCompleted();
+                    checkImagesCompleted(exact);
                 }
             });
         }
 
         /** Processes a total result.
          */
-        private void processCompleted(CameraCaptureSession session, CaptureRequest request, CaptureResult result) {
+        private void processCompleted(CameraCaptureSession session, CaptureRequest request, CaptureResult result,
+                                      net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+            if (exact != null) synchronized (background_camera_lock) {
+                if (!currentPrimaryOwner(exact) || captureSession != session) return;
+            }
             /*if( MyDebug.LOG )
                 Log.d(TAG, "processCompleted");*/
 
@@ -10845,7 +10884,7 @@ public class CameraController2 extends CameraController {
 
             RequestTagType tag_type = getRequestTagType(request);
             if( tag_type == RequestTagType.CAPTURE ) {
-                handleCaptureCompleted(session, result);
+                handleCaptureCompleted(session, result, exact);
             }
             else if( tag_type == RequestTagType.CAPTURE_BURST_IN_PROGRESS ) {
                 handleCaptureBurstInProgress(result);

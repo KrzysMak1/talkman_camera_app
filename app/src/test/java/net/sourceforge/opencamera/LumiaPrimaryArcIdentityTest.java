@@ -31,6 +31,25 @@ public class LumiaPrimaryArcIdentityTest {
         }
     }
 
+    @Test public void delayedOrdinaryCompletionRemainsOwnedByItsSubmittedStill() {
+        Fixture first = new Fixture(), second = new Fixture();
+        assertTrue(first.id.claimResultDispatch(first.id, first.controller, first.session, first.jpegReader,
+                first.rawReader, first.request, first.callback, 7));
+        assertTrue(first.id.claimCompletionDispatch(first.id, first.controller, first.session, first.jpegReader,
+                first.rawReader, first.callback));
+        assertTrue(second.id.claimResultDispatch(second.id, second.controller, second.session, second.jpegReader,
+                second.rawReader, second.request, second.callback, 7));
+        assertFalse(first.id.claimCompletionDispatch(second.id, second.controller, second.session, second.jpegReader,
+                second.rawReader, second.callback));
+        Fixture delayed = new Fixture();
+        assertTrue(delayed.id.claimResultDispatch(delayed.id, delayed.controller, delayed.session,
+                delayed.jpegReader, delayed.rawReader, delayed.request, delayed.callback, 7));
+        assertFalse(delayed.id.claimCompletionDispatch(second.id, second.controller, second.session,
+                second.jpegReader, second.rawReader, second.callback));
+        assertTrue(second.id.claimCompletionDispatch(second.id, second.controller, second.session, second.jpegReader,
+                second.rawReader, second.callback));
+    }
+
     @Test public void consecutiveOrdinaryCapturesRemainSeparate() {
         Fixture first = new Fixture(), second = new Fixture();
         first.jpeg(); first.result(); first.raw();

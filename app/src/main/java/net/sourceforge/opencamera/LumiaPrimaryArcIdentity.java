@@ -9,6 +9,7 @@ public final class LumiaPrimaryArcIdentity {
     private byte[] jpeg;
     private long resultNs, jpegNs;
     private boolean cancelled;
+    private boolean resultDispatched, completionDispatched;
 
     public LumiaPrimaryArcIdentity(Object controller, Object session, Object jpegReader,
                                   Object rawReader, Object request, Object callback) {
@@ -61,6 +62,24 @@ public final class LumiaPrimaryArcIdentity {
             cancelled = true; return;
         }
         raw = value;
+    }
+
+    /** Result routing is independent from ARC packet eligibility: cancelled ARC may still finish native JPEG. */
+    public synchronized boolean claimResultDispatch(Object current, Object c, Object s, Object j,
+                                                     Object r, Object q, Object cb, int id) {
+        if (this != current || !owner(c,s,j,r,cb) || !request(s,q) || !sequence(s,id)
+                || resultDispatched) return false;
+        resultDispatched = true;
+        return true;
+    }
+
+    /** The exact posted UI completion belongs to this same owner once, never a later still. */
+    public synchronized boolean claimCompletionDispatch(Object current, Object c, Object s,
+                                                         Object j, Object r, Object cb) {
+        if (this != current || !owner(c,s,j,r,cb) || !resultDispatched || completionDispatched)
+            return false;
+        completionDispatched = true;
+        return true;
     }
 
     public synchronized boolean jpegMatches(byte[] value) {
