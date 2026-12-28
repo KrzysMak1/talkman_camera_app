@@ -3823,6 +3823,11 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public boolean onPictureTaken(byte [] data, Date current_date, Location location) {
+        return onPictureTaken(data, current_date, location, null);
+    }
+
+    @Override
+    public boolean onPictureTaken(byte[] data, Date current_date, Location location, LumiaPrimaryArcIdentity exact) {
         if( MyDebug.LOG )
             Log.d(TAG, "onPictureTaken");
 
@@ -3833,13 +3838,18 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         List<byte []> images = new ArrayList<>();
         images.add(data);
         CameraController current = main_activity.getPreview().getCameraController();
-        if( lumiaArcWantsRaw() && n_capture_images == 1 && getPhotoMode() == PhotoMode.Standard
-                && !(current instanceof CameraController2 && ((CameraController2)current).singleHalJpeg()) )
-            LumiaWindowsArc.tagJpeg(data);
+        boolean arcEligible = lumiaArcWantsRaw() && n_capture_images == 1 && getPhotoMode() == PhotoMode.Standard
+                && !(current instanceof CameraController2 && ((CameraController2)current).singleHalJpeg());
+        if (exact != null) {
+            if (arcEligible && exact.controllerMatches(current) && getRawPref() == RawPref.RAWPREF_JPEG_ONLY)
+                LumiaWindowsArc.tagExactJpeg(data, exact);
+            else LumiaWindowsArc.cancelExact(exact);
+        } else if (arcEligible) LumiaWindowsArc.tagJpeg(data);
         if( LumiaLivingImage.wanted && n_capture_images == 1 )
             LumiaLivingImage.tagJpeg(data);
 
         boolean success = saveImage(false, images, current_date, location);
+        if (!success && exact != null) LumiaWindowsArc.abandonExactJpeg(data, exact);
 
         if( MyDebug.LOG )
             Log.d(TAG, "onPictureTaken complete, success: " + success);
@@ -3902,6 +3912,11 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public boolean onRawPictureTaken(RawImage raw_image, Date current_date) {
+        return onRawPictureTaken(raw_image, current_date, null);
+    }
+
+    @Override
+    public boolean onRawPictureTaken(RawImage raw_image, Date current_date, LumiaPrimaryArcIdentity exact) {
         if( MyDebug.LOG )
             Log.d(TAG, "onRawPictureTaken");
         if (!fastStillTiming()) System.gc();
@@ -3910,7 +3925,19 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         if( MyDebug.LOG )
             Log.d(TAG, "n_capture_images_raw is now " + n_capture_images_raw);
 
-        if( lumiaArcWantsRaw() && getPhotoMode() == PhotoMode.Standard && n_capture_images_raw == 1 && raw_image.captureResult != null ) {
+        boolean arcEligible = lumiaArcWantsRaw() && getPhotoMode() == PhotoMode.Standard
+                && n_capture_images_raw == 1 && raw_image.captureResult != null;
+        if (exact != null) {
+            CameraController controller = main_activity.getPreview().getCameraController();
+            boolean jpegOnly = getRawPref() == RawPref.RAWPREF_JPEG_ONLY;
+            if (arcEligible && jpegOnly && exact.controllerMatches(controller))
+                LumiaWindowsArc.offerExactRaw(exact, raw_image);
+            else LumiaWindowsArc.cancelExact(exact);
+            if (jpegOnly) {
+                raw_image.close();
+                return true;
+            }
+        } else if (arcEligible) {
             CameraController controller = main_activity.getPreview().getCameraController();
             boolean jpegOnly = getRawPref() == RawPref.RAWPREF_JPEG_ONLY;
             if (!jpegOnly || !(controller instanceof CameraController2)

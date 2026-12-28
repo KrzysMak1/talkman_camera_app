@@ -267,8 +267,16 @@ public interface ApplicationInterface {
     // callbacks
     void onDrawPreview(Canvas canvas);
     boolean onPictureTaken(byte [] data, Date current_date, Location location);
+    default boolean onPictureTaken(byte[] data, Date current_date, Location location,
+                                   net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+        return onPictureTaken(data, current_date, location);
+    }
     boolean onBurstPictureTaken(List<byte []> images, Date current_date, Location location);
     boolean onRawPictureTaken(RawImage raw_image, Date current_date);
+    default boolean onRawPictureTaken(RawImage raw_image, Date current_date,
+                                      net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+        return onRawPictureTaken(raw_image, current_date);
+    }
     boolean onRawBurstPictureTaken(List<RawImage> raw_images, Date current_date);
     void onCaptureStarted(); // called immediately before we start capturing the picture
     void onPictureCompleted(); // called after all picture callbacks have been called and returned

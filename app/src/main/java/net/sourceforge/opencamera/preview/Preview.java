@@ -7047,6 +7047,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             camera_controller.setFocusBracketingSourceDistanceFromCurrent();
         }
 
+        final CameraController exactOwner = camera_controller;
         CameraController.PictureCallback pictureCallback = new CameraController.PictureCallback() {
             private boolean success = false; // whether jpeg callback succeeded
             private boolean has_date = false;
@@ -7158,12 +7159,16 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 }
             }
 
-            public void onPictureTaken(byte[] data) {
+            public void onPictureTaken(byte[] data) { onPictureTaken(data, null); }
+
+            public void onPictureTaken(byte[] data, net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                if (exact != null && (!exact.controllerMatches(exactOwner) || camera_controller != exactOwner))
+                    LumiaWindowsArc.cancelExact(exact);
                 LumiaWindowsArc.mark("jpeg_native");
                 if( MyDebug.LOG )
                     Log.d(TAG, "onPictureTaken");
                 initDate();
-                if( !applicationInterface.onPictureTaken(data, current_date, location) ) {
+                if( !applicationInterface.onPictureTaken(data, current_date, location, exact) ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "applicationInterface.onPictureTaken failed");
                     success = false;
@@ -7173,12 +7178,16 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 }
             }
 
-            public void onRawPictureTaken(RawImage raw_image) {
+            public void onRawPictureTaken(RawImage raw_image) { onRawPictureTaken(raw_image, null); }
+
+            public void onRawPictureTaken(RawImage raw_image, net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                if (exact != null && (!exact.controllerMatches(exactOwner) || camera_controller != exactOwner))
+                    LumiaWindowsArc.cancelExact(exact);
                 LumiaWindowsArc.mark("raw_app");
                 if( MyDebug.LOG )
                     Log.d(TAG, "onRawPictureTaken");
                 initDate();
-                if( !applicationInterface.onRawPictureTaken(raw_image, current_date) ) {
+                if( !applicationInterface.onRawPictureTaken(raw_image, current_date, exact) ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "applicationInterface.onRawPictureTaken failed");
                 }

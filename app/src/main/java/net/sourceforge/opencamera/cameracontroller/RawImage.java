@@ -20,16 +20,23 @@ public class RawImage {
     /** Lumia: capture metadata and camera of this RAW (Windows ARC processing). */
     public final android.hardware.camera2.CaptureResult captureResult;
     public final String cameraId;
+    final android.media.ImageReader sourceReader;
 
     public RawImage(DngCreator dngCreator, Image image) {
         this(dngCreator, image, null, null);
     }
 
     public RawImage(DngCreator dngCreator, Image image, android.hardware.camera2.CaptureResult captureResult, String cameraId) {
+        this(dngCreator, image, captureResult, cameraId, null);
+    }
+
+    RawImage(DngCreator dngCreator, Image image, android.hardware.camera2.CaptureResult captureResult,
+             String cameraId, android.media.ImageReader sourceReader) {
         this.dngCreator = dngCreator;
         this.image = image;
         this.captureResult = captureResult;
         this.cameraId = cameraId;
+        this.sourceReader = sourceReader;
     }
 
     public Image getImage() {

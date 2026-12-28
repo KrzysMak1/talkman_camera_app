@@ -69,9 +69,13 @@ public final class LumiaWindowsArc {
     public static void mark(String stage) {
         if (timing()) Log.i(TAG, "RE16_SHOT_TIME stage="+stage+" us="+System.nanoTime()/1000);
     }
-    static boolean tagged(byte[] data) { return jpegs.containsKey(data); }
+    static boolean tagged(byte[] data) {
+        synchronized (lock) { return jpegs.containsKey(data) || exactJpegs.containsKey(data); }
+    }
     static void discard(byte[] data) {
         synchronized(lock) {
+            ExactPhoto exact = exactJpegs.remove(data);
+            if (exact != null) { exact.identity.cancel(); close(exact.packet); lock.notifyAll(); }
             Long id=jpegs.remove(data);
             if (id!=null) { close(packets.remove(id)); close(noFlash.remove(id)); }
         }
@@ -93,6 +97,78 @@ public final class LumiaWindowsArc {
     private static final Map<Long, Packet> packets = new HashMap<>();
     private static final Map<Long, java.util.List<Packet>> bursts = new HashMap<>();
     private static final Map<byte[], Long> burstJpegs = Collections.synchronizedMap(new IdentityHashMap<>());
+
+    // Separate identity namespace; managed stills never use the mutable legacy serial.
+    private static final java.util.LinkedHashMap<byte[], ExactPhoto> exactJpegs = new java.util.LinkedHashMap<>();
+    private static final class ExactPhoto {
+        final LumiaPrimaryArcIdentity identity;
+        final long logSerial;
+        Packet packet;
+        ExactPhoto(LumiaPrimaryArcIdentity identity, long logSerial) {
+            this.identity = identity; this.logSerial = logSerial;
+        }
+    }
+
+    public static void tagExactJpeg(byte[] data, LumiaPrimaryArcIdentity identity) {
+        synchronized (lock) {
+            if (!identity.jpegMatches(data)) return;
+            if (exactJpegs.containsKey(data)) return;
+            while (exactJpegs.size() >= 4) {
+                byte[] oldest = exactJpegs.keySet().iterator().next();
+                ExactPhoto old = exactJpegs.remove(oldest);
+                old.identity.cancel();
+                close(old.packet);
+            }
+            exactJpegs.put(data, new ExactPhoto(identity, serial));
+            lock.notifyAll();
+        }
+    }
+
+    public static void cancelExact(LumiaPrimaryArcIdentity identity) {
+        if (identity == null) return;
+        synchronized (lock) {
+            ExactPhoto entry = exactJpegs.get(identity.jpegBytes());
+            // A completed copy belongs to the saver, independently of camera closure.
+            if (entry == null || entry.identity != identity || entry.packet == null)
+                identity.cancel();
+            lock.notifyAll();
+        }
+    }
+
+    static void abandonExactJpeg(byte[] data, LumiaPrimaryArcIdentity identity) {
+        synchronized (lock) {
+            ExactPhoto entry = exactJpegs.get(data);
+            if (entry != null && entry.identity == identity) {
+                exactJpegs.remove(data);
+                close(entry.packet);
+                entry.packet = null;
+            }
+            identity.cancel();
+            lock.notifyAll();
+        }
+    }
+
+    public static void offerExactRaw(LumiaPrimaryArcIdentity identity,
+                                     net.sourceforge.opencamera.cameracontroller.RawImage raw) {
+        byte[] jpeg = identity.jpegBytes();
+        ExactPhoto entry;
+        synchronized (lock) {
+            entry = exactJpegs.get(jpeg);
+            if (entry == null || entry.identity != identity || entry.packet != null
+                    || !identity.rawMatches(raw)) {
+                cancelExact(identity);
+                return;
+            }
+        }
+        // Synchronous copy while the ordinary RawImage is still owned by the callback.
+        Packet packet = makePacket(raw.getImage(), raw.captureResult, raw.cameraId, entry.logSerial);
+        synchronized (lock) {
+            if (exactJpegs.get(jpeg) == entry && identity.rawMatches(raw) && entry.packet == null) {
+                entry.packet = packet;
+            } else close(packet);
+            lock.notifyAll();
+        }
+    }
 
     private static final class Packet {
         FileDescriptor fd;
@@ -1323,21 +1399,43 @@ public final class LumiaWindowsArc {
         synchronized (renderLock) { return renderOne(context,jpeg); }
     }
     private static byte[] renderOne(Context context, byte[] jpeg) {
-        Long s = jpegs.remove(jpeg);
+        ExactPhoto exact;
+        synchronized (lock) { exact = exactJpegs.get(jpeg); }
+        Long s = exact != null ? Long.valueOf(exact.logSerial) : jpegs.remove(jpeg);
         if (s == null) return jpeg;
-        if (Looper.myLooper() == Looper.getMainLooper()) { Log.w(TAG, "ARC_SKIPPED ui thread"); return jpeg; }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (exact != null) discard(jpeg);
+            Log.w(TAG, "ARC_SKIPPED ui thread"); return jpeg;
+        }
         long start = System.currentTimeMillis();
         Packet p;
+        Packet nf = null;
         synchronized (lock) {
-            p = packets.get(s);
-            while (p == null && System.currentTimeMillis() - start < 5000) {
-                try { lock.wait(200); } catch (InterruptedException e) { return jpeg; }
+            if (exact != null) {
+                final long exactStart = android.os.SystemClock.elapsedRealtime();
+                while (exactJpegs.get(jpeg) == exact && exact.packet == null
+                        && !exact.identity.cancelled()) {
+                    long remaining = 5000L - (android.os.SystemClock.elapsedRealtime() - exactStart);
+                    if (remaining <= 0) break;
+                    try { lock.wait(Math.min(200L, remaining)); }
+                    catch (InterruptedException e) { break; }
+                }
+                if (exactJpegs.get(jpeg) != exact) return jpeg;
+                exactJpegs.remove(jpeg);
+                p = exact.packet;
+                exact.packet = null;
+                exact.identity.cancel();
+                nf = null; // No managed still may claim a legacy FnF packet.
+            } else {
                 p = packets.get(s);
+                while (p == null && System.currentTimeMillis() - start < 5000) {
+                    try { lock.wait(200); } catch (InterruptedException e) { return jpeg; }
+                    p = packets.get(s);
+                }
+                packets.remove(s);
             }
-            packets.remove(s);
         }
-        Packet nf;
-        synchronized (lock) { nf = noFlash.remove(s); }
+        if (exact == null) synchronized (lock) { nf = noFlash.remove(s); }
         if (p == null || p.failed || p.fd == null) { close(nf); Log.w(TAG, "ARC_FALLBACK capture=" + s + " no RAW"); return jpeg; }
         if (nf != null) {
             // Dynamic Flash: reference without flash, flash frame at index 1
