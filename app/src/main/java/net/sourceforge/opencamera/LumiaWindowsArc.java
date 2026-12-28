@@ -98,6 +98,7 @@ public final class LumiaWindowsArc {
         FileDescriptor fd;
         int bytes, camera, width, height, orientation;
         boolean failed, flashFired, requireFired;
+        boolean cubicFlashOff;
         int exifFlash = -1;
         int zslFrame;
         long zslWallMs, zslDeltaNs;
@@ -287,6 +288,22 @@ public final class LumiaWindowsArc {
             }
             Integer flash = result.get(CaptureResult.FLASH_STATE);
             p.flashFired = flash != null && flash == CaptureResult.FLASH_STATE_FIRED;
+            // Do not infer OFF from a missing state or from "not FIRED".
+            if (camera == 0 && ts > 0 && ts == image.getTimestamp() && flash != null
+                    && (flash == CaptureResult.FLASH_STATE_READY || flash == CaptureResult.FLASH_STATE_UNAVAILABLE)) {
+                try {
+                    CaptureRequest request = result.getRequest();
+                    if (request != null) {
+                        Integer ae = request.get(CaptureRequest.CONTROL_AE_MODE);
+                        Integer mode = request.get(CaptureRequest.FLASH_MODE);
+                        p.cubicFlashOff = ae != null && ae == CaptureRequest.CONTROL_AE_MODE_ON
+                                && mode != null && mode == CaptureRequest.FLASH_MODE_OFF;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Unknown optional evidence must not alter ordinary RAW packet handling.
+                    p.cubicFlashOff = false;
+                }
+            }
             if (camera == 0 && flash != null && flag("persist.debug.lumia.arc_exif_flash")) {
                 CaptureRequest request = result.getRequest();
                 Integer ae = request.get(CaptureRequest.CONTROL_AE_MODE);
@@ -810,6 +827,14 @@ public final class LumiaWindowsArc {
                                        Rect win, int tw, int th, long offset, byte[] baseJpeg,
                                        ExifInterface source, int rotation, int flash, String fast,
                                        long capture, String render, Packet singleRaw) throws Exception {
+        return encodeWindow(context, out, width, height, win, tw, th, offset, baseJpeg, source,
+                rotation, flash, fast, capture, render, singleRaw, false);
+    }
+
+    private static byte[] encodeWindow(Context context, FileDescriptor out, int width, int height,
+                                       Rect win, int tw, int th, long offset, byte[] baseJpeg,
+                                       ExifInterface source, int rotation, int flash, String fast, long capture,
+                                       String render, Packet singleRaw, boolean cubicZoom) throws Exception {
         if ("verify2".equals(fast)) {
             byte[] baseline = encodeWindow(context, out, width, height, win, tw, th, offset,
                     baseJpeg, null, rotation, flash, "0", capture, render, singleRaw);
@@ -833,7 +858,9 @@ public final class LumiaWindowsArc {
                 ? hwJpegEncode(out, width, height, win, tw, th, offset, capture, render) : null;
         if (encoded == null) {
             long swStart = SystemClock.elapsedRealtimeNanos();
-            encoded = softwareJpeg(out, width, height, win, tw, th, offset, fast, capture, render);
+            encoded = cubicZoom
+                    ? softwareJpeg(out, width, height, win, tw, th, offset, fast, capture, render, true)
+                    : softwareJpeg(out, width, height, win, tw, th, offset, fast, capture, render);
             Log.i(TAG, "RE16_HWJPEG path=sw capture=" + capture + " render=" + render
                     + " ms=" + (SystemClock.elapsedRealtimeNanos() - swStart) / 1000000
                     + " bytes=" + encoded.length + " window=" + win.width() + "x" + win.height());
@@ -860,10 +887,15 @@ public final class LumiaWindowsArc {
     /** The software encoder: NV12 render -> NV21 -> YuvImage JPEG q95 (+ Bitmap scale when the target differs). */
     private static byte[] softwareJpeg(FileDescriptor out, int width, int height, Rect win, int tw, int th,
                                        long offset, String fast, long capture, String render) throws Exception {
+        return softwareJpeg(out, width, height, win, tw, th, offset, fast, capture, render, false);
+    }
+
+    private static byte[] softwareJpeg(FileDescriptor out, int width, int height, Rect win, int tw, int th,
+                                       long offset, String fast, long capture, String render, boolean cubicZoom) throws Exception {
         long started = stageStart(fast);
         // Same full-width samples/stride, without reading the unused vertical rows.
         // Keep this separate experiment in the ordinary rear software fast path.
-        if ("2".equals(fast) && "ARC".equals(render) &&
+        if (!cubicZoom && "2".equals(fast) && "ARC".equals(render) &&
                 flag("persist.debug.lumia.arc_pack_vertical") && width == 5344 && height == 3744 &&
                 LumiaArcVerticalCrop.eligible(width,height,win.left,win.top,win.width(),win.height(),offset)) {
             try {
@@ -888,7 +920,7 @@ public final class LumiaWindowsArc {
         }
         // Independent horizontal rectangle experiment; the vertical fast path
         // above and the original full-frame read below keep their own behavior.
-        if ("2".equals(fast) && "ARC".equals(render) &&
+        if (!cubicZoom && "2".equals(fast) && "ARC".equals(render) &&
                 flag("persist.debug.lumia.arc_pack_rect") && width == 5344 && height == 3744 &&
                 LumiaArcRectCrop.eligible(width,height,win.left,win.top,win.width(),win.height(),offset)) {
             try {
@@ -931,6 +963,7 @@ public final class LumiaWindowsArc {
         }
         stage(started, capture, render, "uv_swap");
         YuvImage yuv = new YuvImage(nv, ImageFormat.NV21, width, height, null);
+        if (cubicZoom) return jpegFor(yuv, win, tw, th, fast, capture, render, true);
         return jpegFor(yuv, win, tw, th, fast, capture, render);
     }
 
@@ -1356,6 +1389,11 @@ public final class LumiaWindowsArc {
     /** JPEG of the window, scaled to the target size when it differs. */
     private static byte[] jpegFor(YuvImage yuv, Rect win, int tw, int th, String fast,
                                   long capture, String render) throws Exception {
+        return jpegFor(yuv, win, tw, th, fast, capture, render, false);
+    }
+
+    private static byte[] jpegFor(YuvImage yuv, Rect win, int tw, int th, String fast,
+                                  long capture, String render, boolean cubicZoom) throws Exception {
         long started = stageStart(fast);
         // Even NV21 crops cannot be rounded by YuvImage into an unscaled window.
         boolean compact = "2".equals(fast) && "ARC".equals(render)
@@ -1375,7 +1413,8 @@ public final class LumiaWindowsArc {
             byte[] full = encoded.toByteArray();
             b = BitmapFactory.decodeByteArray(full, 0, full.length);
         }
-        android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(b, tw, th, true);
+        android.graphics.Bitmap scaled = cubicZoom ? cubicZoomBitmap(b, tw, th) : null;
+        if (scaled == null) scaled = android.graphics.Bitmap.createScaledBitmap(b, tw, th, true);
         b.recycle();
         stage(started, capture, render, "decode_scale");
         started = stageStart(fast);
@@ -1390,6 +1429,33 @@ public final class LumiaWindowsArc {
         }
         stage(started, capture, render, "bitmap_jpeg");
         return out.toByteArray();
+    }
+
+    /** Independent quality experiment; original bitmap remains owned by jpegFor. */
+    private static android.graphics.Bitmap cubicZoomBitmap(android.graphics.Bitmap src, int tw, int th) {
+        if (Build.VERSION.SDK_INT < 26 || src == null || src.getConfig() != android.graphics.Bitmap.Config.ARGB_8888
+                || src.hasAlpha() || src.getColorSpace() == null || !src.getColorSpace().isSrgb()
+                || !LumiaArcCubicScale.eligible(src.getWidth(), src.getHeight(), tw, th))
+            return null;
+        android.graphics.Bitmap dst = null;
+        boolean done = false;
+        try {
+            dst = android.graphics.Bitmap.createBitmap(tw, th, android.graphics.Bitmap.Config.ARGB_8888);
+            dst.setDensity(src.getDensity());
+            dst.setHasAlpha(false);
+            final android.graphics.Bitmap target = dst;
+            int sw = src.getWidth();
+            LumiaArcCubicScale.scale(sw, src.getHeight(), tw, th,
+                    (row, pixels) -> src.getPixels(pixels, 0, sw, 0, row, sw, 1),
+                    (row, pixels) -> target.setPixels(pixels, 0, tw, 0, row, tw, 1));
+            done = true;
+            return dst;
+        } catch (RuntimeException | OutOfMemoryError e) {
+            Log.w(TAG, "ARC_APP_CUBIC_FALLBACK", e);
+            return null;
+        } finally {
+            if (!done && dst != null) dst.recycle();
+        }
     }
 
     /** Called by the background saver for each JPEG; returns the Windows-processed
@@ -1470,9 +1536,18 @@ public final class LumiaWindowsArc {
                 Log.w(TAG, "RE16_ZSL_APP frame=" + p.zslFrame + " delta_ns=" + p.zslDeltaNs
                         + " reason=service-" + status);
             if (status != 0) { Log.w(TAG, "ARC_FALLBACK capture=" + s + " service status " + status + (windowIn ? " window16x9" : "") + (arcZoom ? " arczoom" : "")); return jpeg; }
+            // Separate quality experiment: ordinary rear still only, never a paired,
+            // ZSL, service-scaler, cropped-input or byte-equality verification result.
+            boolean cubicZoom = nf == null && p.camera == 0 && p.zslFrame == 0 && p.cubicFlashOff && !p.flashFired
+                    && !windowIn && retry == null && !arcZoom && p.zoom >= 1.5f && !"verify2".equals(fast)
+                    && p.width == 5344 && p.height == 3744
+                    && ((win.left | win.top) & 1) == 0 && win.left >= 0 && win.top >= 0
+                    && win.right <= ow && win.bottom <= oh
+                    && LumiaArcCubicScale.eligible(win.width(), win.height(), jw, jh)
+                    && flag("persist.debug.lumia.arc_zoom_bicubic");
             byte[] result = encodeWindow(context, out, ow, oh, win, jw, jh, 0,
                     jpeg, exifSource(jpeg, fast, s, "ARC"), rotated ? p.orientation : 0,
-                    p.exifFlash, fast, s, "ARC", p);
+                    p.exifFlash, fast, s, "ARC", p, cubicZoom);
             if (p.zslFrame != 0)
                 Log.i(TAG, "RE16_ZSL_APP frame=" + p.zslFrame + " delta_ns=" + p.zslDeltaNs
                         + " capture=" + s + " reason=applied");
