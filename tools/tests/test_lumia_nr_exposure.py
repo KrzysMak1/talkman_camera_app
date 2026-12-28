@@ -56,7 +56,7 @@ public class Probe {
         self.assertIn('result.get(CaptureResult.SENSOR_SENSITIVITY)',s)
         self.assertIn('result.get(CaptureResult.SENSOR_EXPOSURE_TIME)',s)
         self.assertIn('trace.session == session && trace.session == captureSession',s)
-        self.assertIn('clearPending() {\n        lumiaNrExposureTrace = null;',s)
+        self.assertIn('clearPending() {\n        cancelPrimaryIdentity();\n        lumiaNrExposureTrace = null;',s)
         listener=s.split("private class OnImageAvailableListener",1)[1]
         self.assertIn("!burst_single_request && nrTrace != null",listener)
         self.assertLess(listener.index("nrTrace.pairs.image(nrImageNs)"),listener.index("picture_cb.onPictureTaken(bytes)"))
@@ -79,5 +79,7 @@ public class Probe {
         self.assertIn("trace.sequence >= 0",s)
         self.assertIn("trace.sequence == failure.getSequenceId()",s)
         self.assertIn("trace.sequence == sequenceId",s)
-        self.assertIn("closeCaptureSession() {\n        synchronized( background_camera_lock ) {\n            lumiaNrExposureTrace = null;",s)
+        close=s.split("private Object closeCaptureSession(PrimaryRefresh preserve) {",1)[1].split("return primarySetupEpoch;",1)[0]
+        self.assertIn("lumiaNrExposureTrace = null;",close)
+        self.assertIn("private Object closeCaptureSession() { return closeCaptureSession(null); }",s)
 if __name__=='__main__': unittest.main()

@@ -125,7 +125,7 @@ class LumiaBracketIso(unittest.TestCase):
         self.assertIn('public int captureResultIso() {\n        return capture_result_iso;',CONTROLLER)
         self.assertIn('public boolean captureResultHasIso() {\n        return capture_result_has_iso;',CONTROLLER)
         self.assertIn('modified_from_camera_settings = true;',BRACKET)
-        completed=CONTROLLER.split('private void handleCaptureCompleted(CameraCaptureSession session, CaptureResult result)',1)[1]
+        completed=CONTROLLER.split('private void handleCaptureCompleted(CameraCaptureSession session, CaptureResult result,',1)[1]
         ordered(completed,'test_capture_results++;','modified_from_camera_settings = false;')
         self.assertIn('previewCaptureCallback.updateCachedCaptureResult(result);',CONTROLLER)
         self.assertIn('updateCachedCaptureResult(result);\n            handleFaceDetection(result);',CONTROLLER)

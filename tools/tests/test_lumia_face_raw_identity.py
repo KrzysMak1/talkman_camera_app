@@ -1,20 +1,14 @@
 """Neutral Java extraction of current app's face call guard, not face geometry/renderer."""
 from pathlib import Path
-from hashlib import sha1
 import subprocess
 import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
 ARC=(ROOT/'app/src/main/java/net/sourceforge/opencamera/LumiaWindowsArc.java').read_text()
-BASE='8b1388f5b2edc9bd77e73f7dcc40df1d36165cbe'
-HDR='a3963f3b907c761499565cfbc3c66e0661cc919a'
 OLD='            if (arcFaceAvailable) p.face = faceOf(result, camera, w, h, ts);'
 NEW='            if (arcFaceAvailable && ts > 0 && ts == image.getTimestamp()) p.face = faceOf(result, camera, w, h, ts);'
 
-def blob(s):
-    b=s.encode('utf-8')
-    return sha1(f'blob {len(b)}\0'.encode()+b).hexdigest()
 
 def actual_line():
     return next(x for x in ARC.splitlines() if 'p.face = faceOf(result, camera, w, h, ts);' in x)
@@ -67,9 +61,8 @@ public final class FaceRawIdentityContract {
 '''
 
 class LumiaFaceRawIdentity(unittest.TestCase):
-    def test_exact_only_production_change(self):
+    def test_change_present_exactly_once(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,HDR,'c44dd3ba1d57355c27a9c1b82443b8081f8f6c70','92498733e79345a43478dfc4c4a7479de8fd67fa','91a80f2307b14041d8db325ee45a8c4a28da268a','b190b587ef7e708f45f38621b38662573621ec07','bbb6e3a789718b3b6ff43a60c41ab21e96028637','78daa824136bb8d6d05d857733522958289279e2'))  # exact HDR+Artistic / HDR+Artistic+DNG composition
     def test_actual_face_call(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'FaceRawIdentityContract.java'

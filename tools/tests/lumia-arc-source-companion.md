@@ -76,3 +76,40 @@ Talkman, compare property off/on with an ordinary background ARC capture under
 controlled lighting, and only assert a companion exists when both source
 eligibility and processed primary success hold. Compare decoded images, actual
 same-capture EXIF and storage behavior before considering broader support.
+
+## Separate opt-in clean comparison (experimental)
+
+The default and exact-source behavior above are unchanged. A different debug
+switch, `persist.debug.lumia.arc_keep_source_clean`, enables a
+`_ARC_SOURCE_CLEAN.jpg` comparison on Talkman only, using the same scoped
+background ARC prerequisites and checks. It is not the original metadata
+or an exact-byte copy. The exact-source switch takes precedence if both
+are set; it never silently falls back to clean mode. Both remain disabled
+by default. Turn off the clean switch to stop creating new companions.
+
+Only the original snapshot's ordinary baseline JPEG coded-image segments
+and entropy-coded scan are retained. The single Exif APP1, if present, is
+removed completely; a fresh minimal Exif orientation tag is generated only
+for a proven standard orientation. Because nothing else is copied, unknown
+or unneeded source fields, IFD1 and unreferenced data are ignored (the
+phone's own JPEGs carry them). Every followed IFD stays bounds-checked.
+A GPS IFD holding anything but its version or altitude reference (location,
+altitude, direction, time, date), invalid orientations, IFD loops, repeated
+APP1, XMP, unknown APP/COM and trailing data remain ineligible, as do
+location-enabled captures. The AndroidX check of the original tolerates only
+a GPS version/altitude reference, maker note and user comment; the cleaned
+output is checked strictly. This is not a general-purpose
+sanitizer or a claim about deliberately concealed data in coded pixels.
+No image re-encoding, original file edits, new permissions or sharing
+operations are introduced. A clean companion is separately published only
+after successful primary ARC replacement under the existing protections.
+
+Positive local host checks use neutral real JPEG fixtures to verify the
+coded segments/scan, decoded image and standard orientation remain exact,
+and that strict original mode behavior is retained. The new Android path
+must additionally be qualified with a real public SDK build and owner
+same-capture tests. Before any claim about actual handset acceptance,
+confirm that the finalized native JPEGs (not processed ARC outputs)
+were the input to the survey; the prior aggregate of saved photos does
+not establish that provenance. If AndroidX rejects the original metadata,
+the comparison is not saved.

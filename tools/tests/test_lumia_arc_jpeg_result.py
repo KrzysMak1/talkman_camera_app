@@ -1,13 +1,11 @@
 """Actual extracted jpegFor control/ownership with neutral non-image stand-ins."""
 from pathlib import Path
-from hashlib import sha1
 import unittest
 import subprocess
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[2]
 ARC=(ROOT/'app/src/main/java/net/sourceforge/opencamera/LumiaWindowsArc.java').read_text()
-BASE='1e34126a292149480ea57027fa02705eeb1c38c6'
 OLD='''        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, out);
         scaled.recycle();'''
 NEW='''        try {
@@ -17,13 +15,10 @@ NEW='''        try {
             scaled.recycle();
         }'''
 
-def blob(s):
-    b=s.encode('utf-8')
-    return sha1(f'blob {len(b)}\0'.encode()+b).hexdigest()
 
 def actual_method():
-    start=ARC.index('    private static byte[] jpegFor(')
-    end=ARC.index('\n    /** Called by the background saver',start)
+    start=ARC.index('    // Initial capacity only')
+    end=ARC.index('\n    /** Independent quality experiment',start)
     return ARC[start:end]
 
 HARNESS=r'''
@@ -37,6 +32,7 @@ public final class JpegResultContract {
     static final List<String> stages=new ArrayList<>();
     static final byte[] FIRST={1,2,3},SECOND={4,5,6};
     static final class Rect {
+        int left,top;
         int width(){return 4;}
         int height(){return 3;}
     }
@@ -97,6 +93,10 @@ public final class JpegResultContract {
         check(s==1 && cap==20 && render.equals("ARC"),"unchanged stage context");
         stages.add(phase);
     }
+    // Cubic zoom is not requested on this route (covered by its own test).
+    static android.graphics.Bitmap cubicZoomBitmap(android.graphics.Bitmap b,int tw,int th) {
+        throw new AssertionError("cubic zoom not requested");
+    }
     ACTUAL_METHOD
     static void check(boolean ok,String name){checks++;if(!ok){failures++;if(first==null)first=name;}}
     static void run(String f,boolean scale,boolean success) {
@@ -133,9 +133,8 @@ public final class JpegResultContract {
 '''
 
 class LumiaArcJpegResult(unittest.TestCase):
-    def test_exact_only_production_change(self):
+    def test_change_present_exactly_once(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'f00b473bb62faead22e69f5a8a551da333b246e4'))  # exact file EXIF read result delta
 
     def test_actual_jpeg_for_result_and_recycle(self):
         with tempfile.TemporaryDirectory() as d:

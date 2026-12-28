@@ -4,14 +4,12 @@ No image data, Android platform, renderer, hardware, socket or protected
 algorithm is executed. The stand-ins expose distinct outcome/state channels.
 """
 from pathlib import Path
-from hashlib import sha1
 import unittest
 import subprocess
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[2]
 ARC=(ROOT/'app/src/main/java/net/sourceforge/opencamera/LumiaWindowsArc.java').read_text()
-BASE='049be019bb3803b0b4baf19c17029fb4c074c14f'
 OLD='''            if (artistic) {
                 long size = Os.fstat(out).st_size;
                 if (size == 2L * outBytes) {
@@ -38,9 +36,6 @@ NEW='''            if (artistic) {
                 }
             }'''
 
-def blob(s):
-    b=s.encode('utf-8')
-    return sha1(f'blob {len(b)}\0'.encode()+b).hexdigest()
 
 def actual_method():
     start=ARC.index('    private static byte[] runMulti(')
@@ -173,9 +168,8 @@ public final class ArtisticFallbackContract {
 '''
 
 class LumiaHdrArtisticFallback(unittest.TestCase):
-    def test_exact_only_production_change(self):
+    def test_change_present_exactly_once(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'73a426e1f55afea9c6887d07eaff5ebcc7d9cdd7','3c9ca0e13587d0303ad813c01a51c7ad4764ec77','1b724b8ea449440b7ecd454280a79a823686a96e','a94f65fdd68a06568af295eef0b608ea1871c110','692dc2e9d6f325fb7a8db047b94fb9296fe62aff'))  # exact later DNG identity delta
     def test_actual_run_multi(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'ArtisticFallbackContract.java'

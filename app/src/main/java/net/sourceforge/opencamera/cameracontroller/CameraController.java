@@ -304,13 +304,18 @@ public abstract class CameraController {
         void onStarted(); // called immediately before we start capturing the picture
 
         void onCompleted(); // called after all relevant on*PictureTaken() callbacks have been called and returned
+        /** Returns true when the UI handled an exact still's unexpected session terminal. */
+        default boolean onPrimarySessionClosed(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact, boolean recoverNow) { return false; }
+        default void onPrimaryRawLeaseReleased(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { }
 
         void onPictureTaken(byte[] data);
+        default void onPictureTaken(byte[] data, net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { onPictureTaken(data); }
 
         /** Only called if RAW is requested.
          *  Caller should call raw_image.close() when done with the image.
          */
         void onRawPictureTaken(RawImage raw_image);
+        default void onRawPictureTaken(RawImage raw_image, net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { onRawPictureTaken(raw_image); }
 
         /** Only called if burst is requested.
          */
@@ -352,6 +357,7 @@ public abstract class CameraController {
 
     public interface ErrorCallback {
         void onError();
+        default void onPreviewSessionClosed() { onError(); }
     }
 
     public static class Face {

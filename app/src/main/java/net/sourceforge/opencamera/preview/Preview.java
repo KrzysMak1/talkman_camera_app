@@ -74,6 +74,7 @@ import android.os.Build;
 import android.os.Bundle;
 //import android.os.Environment;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 
@@ -426,6 +427,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      * switches back to continuous mode.
      */
     private int shotGeneration;
+    private int managedFocusRefreshEpoch; // UI-only ordinary pre-focus continuation
+    private CameraController refreshRecoveryOwner; // UI-only, preview restarting for a pending shot
     private final net.sourceforge.opencamera.cameracontroller.LumiaFocusShot focus_shot =
             new net.sourceforge.opencamera.cameracontroller.LumiaFocusShot(); // the photo waiting for autoFocus()
 
@@ -1996,6 +1999,13 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             };
             if( using_android_l ) {
                 CameraController.ErrorCallback previewErrorCallback = new CameraController.ErrorCallback() {
+                    @Override
+                    public void onPreviewSessionClosed() {
+                        if (camera_controller == null || camera_controller != openedController[0]) return;
+                        preview_started_state = PREVIEW_NOT_STARTED;
+                        onError();
+                    }
+
                     public void onError() {
                         if( MyDebug.LOG )
                             Log.e(TAG, "error from CameraController: preview failed to start");
@@ -5742,6 +5752,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      * @param continuous_fast_burst If true, then start a continuous fast burst.
      */
     public void takePicturePressed(boolean photo_snapshot, boolean continuous_fast_burst) {
+        if (Looper.myLooper() == Looper.getMainLooper() && camera_controller instanceof CameraController2
+                && ((CameraController2) camera_controller).primaryRefreshPending()) return;
+        if (refreshRecoveryOwner != null && refreshRecoveryOwner == camera_controller
+                && preview_started_state == PREVIEW_IS_STARTING) return; // that shot is still coming
         invalidateTapRelease();
         final long pressNs = System.nanoTime();
         ++shotGeneration;
@@ -6674,9 +6688,32 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
     }
 
+    /** Restarts the preview after a failed reader refresh, then takes that shot once, without
+     * another refresh. Dropped if the app paused, the camera changed or something else started.
+     */
+    private void takePhotoAfterFailedRefresh(final CameraController2 owner, final int shot, final int epoch,
+                                             final boolean continuous_fast_burst, final long requestedAt) {
+        refreshRecoveryOwner = owner;
+        startCameraPreview(false, () -> {
+            if (refreshRecoveryOwner != owner) return;
+            refreshRecoveryOwner = null;
+            if (camera_controller != owner || app_is_paused || !has_surface
+                    || preview_started_state != PREVIEW_STARTED || phase != PHASE_NORMAL
+                    || shotGeneration != shot || managedFocusRefreshEpoch != epoch) return;
+            phase = PHASE_TAKING_PHOTO;
+            applicationInterface.cameraInOperation(true, false);
+            takePhotoAfterRefresh(false, continuous_fast_burst, true, requestedAt);
+        });
+    }
+
     /** Take photo. The caller should already have set the phase to PHASE_TAKING_PHOTO.
      */
     private void takePhoto(boolean skip_autofocus, final boolean continuous_fast_burst) {
+        takePhotoAfterRefresh(skip_autofocus, continuous_fast_burst, false, 0L);
+    }
+
+    private void takePhotoAfterRefresh(boolean skip_autofocus, final boolean continuous_fast_burst,
+                                       boolean resumedRefresh, long originalRequestTime) {
         if( MyDebug.LOG )
             Log.d(TAG, "takePhoto");
         if( camera_controller == null ) {
@@ -6689,9 +6726,47 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 Log.d(TAG, "don't take photo, preview is still opening");
             return;
         }
+        final boolean onMain = Looper.myLooper() == Looper.getMainLooper();
+        if (onMain && !resumedRefresh && camera_controller instanceof CameraController2
+                && ((CameraController2) camera_controller).primaryRefreshPending()) return;
+        final int refreshEpoch = onMain && !resumedRefresh ? ++managedFocusRefreshEpoch : 0;
+        if (onMain && !resumedRefresh && !is_video && !continuous_fast_burst
+                && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary_isolate")
+                && preview_started_state == PREVIEW_STARTED && !autofocus_in_continuous_mode
+                && focus_success != FOCUS_WAITING && lumia_assure_camera == null
+                && camera_controller instanceof CameraController2 && camera_controller.focusIsContinuous()) {
+            final CameraController2 owner = (CameraController2) camera_controller;
+            final int requestedShot = shotGeneration;
+            final long requestedAt = System.currentTimeMillis();
+            if (owner.refreshPrimaryReadersBeforeFocus(new CameraController2.PrimaryRefreshCallback() {
+                @Override public boolean isCurrent() {
+                    return camera_controller == owner && !app_is_paused && has_surface
+                            && phase == PHASE_TAKING_PHOTO && shotGeneration == requestedShot
+                            && managedFocusRefreshEpoch == refreshEpoch;
+                }
+
+                @Override public void onReady() {
+                    if (!isCurrent()) return;
+                    if (preview_started_state != PREVIEW_STARTED) { onFailed(); return; }
+                    takePhotoAfterRefresh(false, continuous_fast_burst, true, requestedAt);
+                }
+
+                @Override public void onFailed() {
+                    if (!isCurrent()) return;
+                    preview_started_state = PREVIEW_NOT_STARTED;
+                    phase = PHASE_NORMAL;
+                    applicationInterface.cameraInOperation(false, false);
+                    takePhotoAfterFailedRefresh(owner, requestedShot, refreshEpoch,
+                            continuous_fast_burst, requestedAt);
+                }
+            })) {
+                applicationInterface.cameraInOperation(true, false);
+                return;
+            }
+        }
         lumiaAssureAbort(); // left over only if an earlier still never finished
-        this.last_take_photo_time = System.currentTimeMillis();
-        applicationInterface.cameraInOperation(true, false);
+        this.last_take_photo_time = resumedRefresh ? originalRequestTime : System.currentTimeMillis();
+        if (!resumedRefresh) applicationInterface.cameraInOperation(true, false);
         String current_ui_focus_value = getCurrentFocusValue();
         final boolean lumia_refocus = !is_video && !continuous_fast_burst &&
             camera_controller instanceof net.sourceforge.opencamera.cameracontroller.CameraController1 &&
@@ -7047,6 +7122,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             camera_controller.setFocusBracketingSourceDistanceFromCurrent();
         }
 
+        final CameraController exactOwner = camera_controller;
         CameraController.PictureCallback pictureCallback = new CameraController.PictureCallback() {
             private boolean success = false; // whether jpeg callback succeeded
             private boolean has_date = false;
@@ -7061,6 +7137,30 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                         showToast(null, R.string.preference_nr_mode_low_light_message, true);
                     }
                 }
+            }
+
+            @Override
+            public boolean onPrimarySessionClosed(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact, boolean recoverNow) {
+                if (!exact.controllerMatches(exactOwner) || camera_controller != exactOwner) return true;
+                preview_started_state = PREVIEW_NOT_STARTED;
+                remaining_repeat_photos = 0;
+                if (success) applicationInterface.onPictureCompleted();
+                else {
+                    count_cameraTakePicture--;
+                    applicationInterface.onPhotoError();
+                }
+                lumiaAssureAbort();
+                phase = PHASE_NORMAL;
+                applicationInterface.cameraInOperation(false, false);
+                if (recoverNow) startCameraPreview(false, null);
+                return true;
+            }
+
+            @Override
+            public void onPrimaryRawLeaseReleased(net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                if (exact.controllerMatches(exactOwner) && camera_controller == exactOwner && !app_is_paused
+                        && phase == PHASE_NORMAL && preview_started_state == PREVIEW_NOT_STARTED)
+                    startCameraPreview(false, null);
             }
 
             public void onCompleted() {
@@ -7158,12 +7258,16 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 }
             }
 
-            public void onPictureTaken(byte[] data) {
+            public void onPictureTaken(byte[] data) { onPictureTaken(data, null); }
+
+            public void onPictureTaken(byte[] data, net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                if (exact != null && (!exact.controllerMatches(exactOwner) || camera_controller != exactOwner))
+                    LumiaWindowsArc.cancelExact(exact);
                 LumiaWindowsArc.mark("jpeg_native");
                 if( MyDebug.LOG )
                     Log.d(TAG, "onPictureTaken");
                 initDate();
-                if( !applicationInterface.onPictureTaken(data, current_date, location) ) {
+                if( !applicationInterface.onPictureTaken(data, current_date, location, exact) ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "applicationInterface.onPictureTaken failed");
                     success = false;
@@ -7173,12 +7277,16 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 }
             }
 
-            public void onRawPictureTaken(RawImage raw_image) {
+            public void onRawPictureTaken(RawImage raw_image) { onRawPictureTaken(raw_image, null); }
+
+            public void onRawPictureTaken(RawImage raw_image, net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
+                if (exact != null && (!exact.controllerMatches(exactOwner) || camera_controller != exactOwner))
+                    LumiaWindowsArc.cancelExact(exact);
                 LumiaWindowsArc.mark("raw_app");
                 if( MyDebug.LOG )
                     Log.d(TAG, "onRawPictureTaken");
                 initDate();
-                if( !applicationInterface.onRawPictureTaken(raw_image, current_date) ) {
+                if( !applicationInterface.onRawPictureTaken(raw_image, current_date, exact) ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "applicationInterface.onRawPictureTaken failed");
                 }
@@ -7597,6 +7705,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      * @param preview_opened     For CameraController.startPreview().
      */
     public void startCameraPreview(boolean wait_until_started, Runnable preview_opened) {
+        if (camera_controller instanceof CameraController2
+                && ((CameraController2) camera_controller).primaryRawRecoveryPending()) return;
         long debug_time = 0;
         if( MyDebug.LOG ) {
             Log.d(TAG, "startCameraPreview");
@@ -7619,14 +7729,20 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 camera_controller.setRecordingHint(this.is_video);
             }
             setPreviewFps();
+            final CameraController previewOwner = camera_controller;
+            final boolean fencePreviewOwner = !wait_until_started && previewOwner instanceof CameraController2
+                    && "talkman".equals(Build.DEVICE) && previewOwner.getCameraId() == 0 && !is_video
+                    && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary_isolate")
+                    && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary");
             try {
                 preview_started_state = PREVIEW_IS_STARTING;
-                camera_controller.startPreview(wait_until_started, new Runnable() {
+                previewOwner.startPreview(wait_until_started, new Runnable() {
                     @Override
                     public void run() {
                         if( MyDebug.LOG )
                             Log.d(TAG, "startCameraPreview: runnable for starting camera preview");
 
+                        if (fencePreviewOwner && camera_controller != previewOwner) return;
                         if( camera_controller == null ) {
                             // Although at CameraController2 we have some checks for the camera closing in the meantime, this isn't
                             // robust as if wait_until_started==false, both starting the preview and closing the camera may be running
@@ -7662,6 +7778,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     @Override
                     public void run() {
                         Log.e(TAG, "startCameraPreview: runnable for failing to start camera preview");
+                        if (fencePreviewOwner && camera_controller != previewOwner) return;
                         if( camera_controller == null ) {
                             // see comment above
                             if( MyDebug.LOG )
@@ -7681,6 +7798,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             }
             catch(CameraControllerException e) {
                 MyDebug.logStackTrace(TAG, "CameraControllerException trying to startPreview", e);
+                if (fencePreviewOwner && camera_controller != previewOwner) return;
                 // if we update this code, remember to also update the on_failed runnable above
                 preview_started_state = PREVIEW_NOT_STARTED;
                 applicationInterface.onFailedStartPreview();

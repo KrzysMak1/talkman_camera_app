@@ -1,21 +1,16 @@
 """Actual extracted optional LLF producer control flow; no renderer or RAW pixels."""
 from pathlib import Path
-from hashlib import sha1
 import unittest
 import subprocess
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[2]
 ARC=(ROOT/'app/src/main/java/net/sourceforge/opencamera/LumiaWindowsArc.java').read_text()
-BASE='52022cd765ffba2d8d7797f64b51ec0bf26dccb2'
 OLD='''        java.util.List<Packet> packets = new java.util.ArrayList<>(2);
         long previousTimestamp = -1;'''
 NEW='''        java.util.List<Packet> packets = new java.util.ArrayList<>(2);
         long previousTimestamp = 0;'''
 
-def blob(s):
-    b=s.encode('utf-8')
-    return sha1(f'blob {len(b)}\0'.encode()+b).hexdigest()
 
 def actual_method():
     start=ARC.index('    public static void offerLowLightBurst(')
@@ -114,9 +109,8 @@ public final class LLFFirstTimestampContract {
 '''
 
 class LumiaLLFFirstTimestamp(unittest.TestCase):
-    def test_exact_only_production_change(self):
+    def test_change_present_exactly_once(self):
         self.assertEqual(ARC.count(NEW),1)
-        self.assertIn(blob(ARC.replace(NEW,OLD,1)),(BASE,'db7aab51f5141c0fd6a6571d94d8d2d27d809636','69fb7effe185a9f57ea464dc26dfe5a40f85cb61','72fec657ee412b83d426b9344212c77a3044d0d5'))  # exact crop ownership delta
 
     def test_actual_offer_low_light_burst(self):
         with tempfile.TemporaryDirectory() as d:

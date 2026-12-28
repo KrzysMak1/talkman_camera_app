@@ -54,7 +54,9 @@ class RawQueueCloseContract {
 class TestRawQueueClose(unittest.TestCase):
  def test_ownership_sites(self):
   raw=CLS[:CLS.index('        private void processImage()')+15000]
-  self.assertEqual(raw.count('images.add(image)'),1)
+  # Ordinary path and the exact-owner path, which adds under the same lock.
+  self.assertEqual(raw.count('images.add(image)'),2)
+  self.assertIn('images.add(image);\n                }\n                processImage();',raw)
   self.assertIn('image = images.remove();',raw)
   self.assertIn('images.remove().close();',raw)
   self.assertIn('synchronized( background_camera_lock )',METHOD)

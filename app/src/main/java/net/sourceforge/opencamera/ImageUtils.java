@@ -59,9 +59,13 @@ public class ImageUtils {
         Bitmap bitmap;
         final BitmapFactory.Options options;
         final byte [] jpeg;
-        LoadBitmapThread(BitmapFactory.Options options, byte [] jpeg) {
+        LoadBitmapThread(boolean mutable, int inSampleSize, byte [] jpeg) {
             super("LoadBitmapThread");
-            this.options = options;
+            // BitmapFactory sets output fields on Options during each decode.
+            // Keep that mutable state private to this worker.
+            this.options = new BitmapFactory.Options();
+            this.options.inMutable = mutable;
+            setBitmapOptionsSampleSize(options, inSampleSize);
             this.jpeg = jpeg;
         }
 
@@ -77,15 +81,9 @@ public class ImageUtils {
             Log.d(TAG, "loadBitmaps");
             Log.d(TAG, "mutable_id: " + mutable_id);
         }
-        BitmapFactory.Options mutable_options = new BitmapFactory.Options();
-        mutable_options.inMutable = true; // bitmap that needs to be writable
-        setBitmapOptionsSampleSize(mutable_options, inSampleSize);
-        BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inMutable = false; // later bitmaps don't need to be writable
-        setBitmapOptionsSampleSize(options, inSampleSize);
         LoadBitmapThread [] threads = new LoadBitmapThread[jpeg_images.size()];
         for(int i=0;i<jpeg_images.size();i++) {
-            threads[i] = new LoadBitmapThread( (i==mutable_id || mutable_id==-2) ? mutable_options : options, jpeg_images.get(i) );
+            threads[i] = new LoadBitmapThread((i==mutable_id || mutable_id==-2), inSampleSize, jpeg_images.get(i));
         }
         // start threads
         if( MyDebug.LOG )
@@ -167,6 +165,7 @@ public class ImageUtils {
         if( MyDebug.LOG )
             Log.d(TAG, "    exif orientation string: " + exif_orientation_s);
         boolean needs_tf = false;
+        boolean flip_horizontal = false;
         int exif_orientation = 0;
         // see http://jpegclub.org/exif_orientation.html
         // and http://stackoverflow.com/questions/20478765/how-to-get-the-correct-orientation-of-the-image-selected-from-the-default-image
@@ -187,6 +186,14 @@ public class ImageUtils {
                 needs_tf = true;
                 exif_orientation = 270;
                 break;
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL:
+            case ExifInterface.ORIENTATION_TRANSPOSE:
+            case ExifInterface.ORIENTATION_TRANSVERSE:
+                needs_tf = true;
+                flip_horizontal = true;
+                exif_orientation = exif.getRotationDegrees();
+                break;
             default:
                 // just leave unchanged for now
                 if( MyDebug.LOG )
@@ -200,7 +207,14 @@ public class ImageUtils {
             if( MyDebug.LOG )
                 Log.d(TAG, "    need to rotate bitmap due to exif orientation tag");
             Matrix m = new Matrix();
-            m.setRotate(exif_orientation, bitmap.getWidth() * 0.5f, bitmap.getHeight() * 0.5f);
+            if( flip_horizontal ) {
+                // AndroidX defines mirrored orientations as horizontal flip, then rotation.
+                m.setScale(-1.0f, 1.0f);
+                m.postRotate(exif_orientation);
+            }
+            else {
+                m.setRotate(exif_orientation, bitmap.getWidth() * 0.5f, bitmap.getHeight() * 0.5f);
+            }
             Bitmap rotated_bitmap = Bitmap.createBitmap(bitmap, 0, 0,bitmap.getWidth(), bitmap.getHeight(), m, true);
             if( rotated_bitmap != bitmap ) {
                 bitmap.recycle();
