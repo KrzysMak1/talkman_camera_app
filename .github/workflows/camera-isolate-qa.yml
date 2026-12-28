@@ -1,0 +1,95 @@
+name: Camera isolated ordinary reader SDK qualification
+"on":
+  push:
+    branches:
+      - dot/qa/camera-isolate-20261228
+permissions:
+  contents: read
+jobs:
+  sdk:
+    if: github.repository == 'KrzysMak1/talkman_camera_app' && github.ref == 'refs/heads/dot/qa/camera-isolate-20261228'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact pushed revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind exact reviewed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD~1)" = 61f12c2844701e2716ddf80b928fcc60fc877d29
+          test "$(git rev-parse HEAD~1^{tree})" = d5948f1fd48c6d0744c8357db75c01820599ad3b
+          test "$(git rev-parse HEAD:app/src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java)" = 8a75fdc6c4a41e4f39aa428d64e09d31afdc6738
+          test "$(git rev-parse HEAD:app/src/main/java/net/sourceforge/opencamera/preview/Preview.java)" = 58e7629cebe87c575feefc9d28ff687303735621
+          test "$(git rev-parse HEAD:app/src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController.java)" = 0313bb799b583d29fe61f41ff75fbdbde328e2a9
+          test "$(git rev-parse HEAD:app/src/main/java/net/sourceforge/opencamera/MyApplicationInterface.java)" = cd88d5057662e5de4ab07f3e69aa95915e4b7a2d
+          test "$(git rev-parse HEAD:app/src/main/java/net/sourceforge/opencamera/LumiaPrimaryArcIdentity.java)" = 27538dcd7e8f7184c054e08111d6c1b794c67d00
+          test "$(git rev-parse HEAD:app/src/main/java/net/sourceforge/opencamera/LumiaSessionSetupOwner.java)" = 894057b1e3d971fd25a74bf481f7a3e4d7b647bf
+          test "$(git rev-parse HEAD:app/src/test/java/net/sourceforge/opencamera/LumiaPrimaryArcIdentityTest.java)" = b7bc6492eb07f45ef674356bec26abcc539029a5
+          test "$(git rev-parse HEAD:app/src/test/java/net/sourceforge/opencamera/LumiaSessionSetupOwnerTest.java)" = 44b5a07adeba654ecdb0db8cbc6cd4f7d6ff83d1
+          diff -u <(printf '%s\n' .github/workflows/camera-isolate-qa.yml app/src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java app/src/main/java/net/sourceforge/opencamera/preview/Preview.java app/src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController.java app/src/main/java/net/sourceforge/opencamera/MyApplicationInterface.java app/src/main/java/net/sourceforge/opencamera/LumiaPrimaryArcIdentity.java app/src/main/java/net/sourceforge/opencamera/LumiaSessionSetupOwner.java app/src/test/java/net/sourceforge/opencamera/LumiaPrimaryArcIdentityTest.java app/src/test/java/net/sourceforge/opencamera/LumiaSessionSetupOwnerTest.java | sort) <(git diff --name-only HEAD~1 HEAD | sort)
+      - name: Build unsigned release and run local unit tests using public SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          javac -version
+          test "$(javac -version 2>&1 | cut -d. -f1)" = 'javac 17'
+          test -f "$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
+          test -x "$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt2"
+          test -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          grep '^Pkg.Revision=' "$ANDROID_SDK_ROOT/platforms/android-36/source.properties"
+          # Same distribution as the pinned project wrapper, independently verified.
+          zip="$RUNNER_TEMP/gradle-8.13-bin.zip"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            'https://services.gradle.org/distributions/gradle-8.13-bin.zip' --output "$zip"
+          printf '%s  %s\n' 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78 "$zip" | sha256sum --check --strict
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-user-home"
+          gradle="$RUNNER_TEMP/gradle-8.13/bin/gradle"
+          "$gradle" --version
+          # Verify the actual project has the compile-only instrumentation task,
+          # and do not run it if packaging/signing/device actions are in its graph.
+          task_graph="$RUNNER_TEMP/combined-instrumentation-task-graph.txt"
+          "$gradle" --no-daemon --no-build-cache --console=plain --dry-run \
+            :app:compileDebugAndroidTestJavaWithJavac > "$task_graph"
+          grep -Fx ':app:compileDebugAndroidTestJavaWithJavac SKIPPED' "$task_graph"
+          if grep -Ei '^(:[^: ]+)*:(validateSigning[A-Za-z]*|write[A-Za-z]*Signing[A-Za-z]*|sign[A-Za-z]*|package(Debug|Release)(AndroidTest)?|assemble(Debug|Release)(AndroidTest)?|install[A-Za-z]*|connected[A-Za-z]*|device[A-Za-z]*|bundle(Debug|Release)(AndroidTest)?) SKIPPED$' "$task_graph"; then
+            echo 'Unexpected packaging/signing/device task in instrumentation compile graph' >&2
+            exit 1
+          fi
+          "$gradle" --no-daemon --no-build-cache --console=plain :app:assembleRelease :app:testDebugUnitTest :app:compileDebugAndroidTestJavaWithJavac
+          test -z "$(git status --porcelain --untracked-files=no)"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          unzip -tq "$apk"
+          if "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify "$apk"; then
+            echo 'Unexpected signature: QA build must not be signed' >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          reports=glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')
+          assert reports
+          totals={k:0 for k in ('tests','failures','errors','skipped')}
+          for p in reports:
+              root=ET.parse(p).getroot()
+              for k in totals: totals[k]+=int(root.attrib.get(k,0))
+          assert totals['tests']-totals['skipped']>0
+          assert totals['failures']==totals['errors']==0
+          for filename,count in [('LumiaPrimaryArcIdentityTest.xml',5),('LumiaSessionSetupOwnerTest.xml',3)]:
+              focused=[p for p in reports if p.endswith(filename)]
+              assert len(focused)==1
+              root=ET.parse(focused[0]).getroot()
+              assert int(root.attrib['tests'])==count
+              assert all(int(root.attrib.get(k,0))==0 for k in ('failures','errors','skipped'))
+          print('Unit test counts:',totals,'; eight ordinary identity/session tests passed.')
+          PY
+          echo 'Unsigned SDK build and unit/instrumentation Java compile, no instrumentation execution or device qualification'

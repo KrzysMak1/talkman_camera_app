@@ -50,6 +50,22 @@ public class LumiaPrimaryArcIdentityTest {
                 second.rawReader, second.callback));
     }
 
+    @Test public void completedOrdinaryRawMustBeActuallyClosedBeforeReaderRefresh() {
+        Fixture f = new Fixture();
+        f.jpeg(); f.result(); f.raw();
+        f.id.deliveredRaw(f.controller,f.session,f.jpegReader,f.rawReader,f.callback,f.raw);
+        assertFalse(f.id.exactRawClosed()); // a saver may still own the RAW
+        f.id.acknowledgeRawClosed(f.raw);
+        assertTrue(f.id.exactRawClosed());
+    }
+
+    @Test public void ordinaryDngOwnershipDoesNotAuthorizeReaderRefresh() {
+        Fixture f = new Fixture();
+        f.jpeg(); f.result(); f.raw();
+        f.id.deliveredRaw(f.controller,f.session,f.jpegReader,f.rawReader,f.callback,f.raw);
+        assertFalse(f.id.exactRawClosed()); // no app close acknowledgement
+    }
+
     @Test public void consecutiveOrdinaryCapturesRemainSeparate() {
         Fixture first = new Fixture(), second = new Fixture();
         first.jpeg(); first.result(); first.raw();

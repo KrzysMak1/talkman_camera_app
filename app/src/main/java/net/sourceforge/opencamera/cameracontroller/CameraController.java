@@ -354,6 +354,7 @@ public abstract class CameraController {
 
     public interface ErrorCallback {
         void onError();
+        default void onPreviewSessionClosed() { onError(); }
     }
 
     public static class Face {

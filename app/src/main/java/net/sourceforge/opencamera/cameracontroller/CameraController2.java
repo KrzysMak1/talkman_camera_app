@@ -440,6 +440,43 @@ public class CameraController2 extends CameraController {
                 && exact.owner(this, captureSession, imageReader, imageReaderRaw, picture_cb);
     }
 
+    // Configuration epochs are invalidated by every close/stop; only opted-in async normal setup consumes them.
+    private Object primarySetupEpoch = new Object(); // background_camera_lock
+
+    // A non-managed capture consumes the isolation arm until the normal fresh-reader path.
+    private ImageReader isolationJpeg, isolationRaw;
+    private boolean isolationFresh, isolationReserved, isolationNeedsRefresh;
+    private net.sourceforge.opencamera.LumiaPrimaryArcIdentity isolationCapture;
+    private PrimaryRefresh pendingPrimaryRefresh; // background_camera_lock
+    private boolean isolationSessionFenced; // once an actual refresh was requested, old session callbacks stay fenced
+
+    private static final class PrimaryRefresh {
+        final CameraDevice camera;
+        final CameraCaptureSession oldSession;
+        final ImageReader oldJpeg, oldRaw;
+        final PrimaryRefreshCallback callback;
+        CameraCaptureSession configuredSession;
+        boolean previewReady, readyPosted;
+        PrimaryRefresh(CameraDevice camera, CameraCaptureSession session, ImageReader jpeg, ImageReader raw,
+                       PrimaryRefreshCallback callback) {
+            this.camera = camera; oldSession = session; oldJpeg = jpeg; oldRaw = raw;
+            this.callback = callback;
+        }
+    }
+
+    /** UI-owned continuation before autofocus, never invoked from CameraBackground. */
+    public interface PrimaryRefreshCallback {
+        boolean isCurrent();
+        void onReady();
+        void onFailed();
+    }
+
+    private void disarmIsolation() {
+        isolationJpeg = isolationRaw = null;
+        isolationFresh = isolationReserved = isolationNeedsRefresh = false;
+        isolationCapture = null;
+    }
+
     private boolean exactPrimaryEligible() {
         return "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
                 && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary")
@@ -910,6 +947,9 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onImageAvailable(ImageReader reader) {
+            synchronized (background_camera_lock) {
+                if (isolationSessionFenced && reader != imageReader) return;
+            }
             if( MyDebug.LOG )
                 Log.d(TAG, "new still image available");
             if( picture_cb == null || !jpeg_todo ) {
@@ -1685,6 +1725,7 @@ public class CameraController2 extends CameraController {
             Image image;
 
             synchronized( background_camera_lock ) {
+                if (isolationSessionFenced && sourceReader != imageReaderRaw) return;
                 if( capture_results.isEmpty() ) {
                     if( MyDebug.LOG )
                         Log.d(TAG, "don't yet have still_capture_result");
@@ -1807,6 +1848,9 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onImageAvailable(ImageReader reader) {
+            synchronized (background_camera_lock) {
+                if (isolationSessionFenced && reader != imageReaderRaw) return;
+            }
             if( MyDebug.LOG )
                 Log.d(TAG, "new still raw image available");
             Image acquired = null;
@@ -2421,8 +2465,18 @@ public class CameraController2 extends CameraController {
 
     /** Closes the captureSession, if it exists.
      */
-    private void closeCaptureSession() {
+    private Object closeCaptureSession() { return closeCaptureSession(null); }
+
+    private Object closeCaptureSession(PrimaryRefresh preserve) {
         synchronized( background_camera_lock ) {
+            if (preserve != null && (pendingPrimaryRefresh != preserve || camera != preserve.camera
+                    || captureSession != preserve.oldSession || imageReader != preserve.oldJpeg
+                    || imageReaderRaw != preserve.oldRaw || app_is_paused
+                    || sessionType != SessionType.SESSIONTYPE_NORMAL || lumiaSession != LUMIA_SESSION_DEFAULT
+                    || previewIsVideoMode)) return null;
+            primarySetupEpoch = new Object();
+            if (pendingPrimaryRefresh != preserve) pendingPrimaryRefresh = null;
+            disarmIsolation();
             cancelPrimaryIdentity();
             lumiaNrExposureTrace = null;
             if( captureSession != null ) {
@@ -2445,6 +2499,7 @@ public class CameraController2 extends CameraController {
                 }
                 extensionSession = null;
             }
+            return primarySetupEpoch;
         }
     }
 
@@ -2573,6 +2628,7 @@ public class CameraController2 extends CameraController {
 
     private void closePictureImageReader() {
         synchronized (background_camera_lock) {
+            disarmIsolation();
             cancelPrimaryIdentity();
             if (zslPending != null) {
                 handler.removeCallbacks(zslPending);
@@ -5180,6 +5236,18 @@ public class CameraController2 extends CameraController {
             // see note above for imageReader.setOnImageAvailableListener for why we use a null handler
             imageReaderRaw.setOnImageAvailableListener(onRawImageAvailableListener = new OnRawImageAvailableListener(imageReaderRaw), null);
         }
+        synchronized (background_camera_lock) {
+            if ("talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
+                    && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary_isolate")
+                    && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary")
+                    && jpegOnlyStandard && !previewIsVideoMode && !zslStandard && !onceSession
+                    && sessionType == SessionType.SESSIONTYPE_NORMAL && imageReaderRaw != null
+                    && max_raw_images >= 2) {
+                isolationJpeg = imageReader;
+                isolationRaw = imageReaderRaw;
+                isolationFresh = true;
+            }
+        }
     }
     
     private void clearPending() {
@@ -5226,6 +5294,8 @@ public class CameraController2 extends CameraController {
                         try {
                             exact.raw(this, captureSession, imageReader, exactRaw.sourceReader, exactCallback,
                                     exactRaw, exactRaw.captureResult, exactRaw.getImage().getTimestamp());
+                            if (isolationCapture == exact && currentPrimaryOwner(exact))
+                                exact.deliveredRaw(this, captureSession, imageReader, imageReaderRaw, exactCallback, exactRaw);
                         } catch (IllegalStateException closed) { LumiaWindowsArc.cancelExact(exact); }
                     }
                     if (exact.cancelled()) LumiaWindowsArc.cancelExact(exact);
@@ -5286,6 +5356,13 @@ public class CameraController2 extends CameraController {
                 Log.d(TAG, "all image callbacks now completed");
         }
         if( completed ) {
+            synchronized (background_camera_lock) {
+                if (isolationCapture != null && currentPrimaryOwner(isolationCapture)
+                        && done_all_captures && !jpeg_todo && !raw_todo
+                        && isolationCapture.exactRawClosed())
+                    isolationNeedsRefresh = true;
+                isolationCapture = null;
+            }
             // need to set picture_cb to null before calling onCompleted, as that may reenter CameraController to take another photo (if in auto-repeat burst mode) - see testTakePhotoRepeat()
             PictureCallback cb = picture_cb;
             picture_cb = null;
@@ -6491,6 +6568,14 @@ public class CameraController2 extends CameraController {
                                       Runnable on_failed, MediaRecorder video_recorder,
                                       boolean want_photo_video_recording, int target,
                                       boolean reuseOutputs) throws CameraControllerException {
+        createCaptureSession(wait_until_started, runnable, on_failed, video_recorder,
+                want_photo_video_recording, target, reuseOutputs, null);
+    }
+
+    private void createCaptureSession(boolean wait_until_started, Runnable runnable,
+                                      Runnable on_failed, MediaRecorder video_recorder,
+                                      boolean want_photo_video_recording, int target,
+                                      boolean reuseOutputs, PrimaryRefresh refresh) throws CameraControllerException {
         if( MyDebug.LOG )
             Log.d(TAG, "create capture session");
         
@@ -6505,7 +6590,18 @@ public class CameraController2 extends CameraController {
             return;
         }
 
-        closeCaptureSession();
+        final Object creatingEpoch = closeCaptureSession(refresh);
+        if (creatingEpoch == null) return;
+        final boolean fencePrimarySetup = !wait_until_started && video_recorder == null
+                && target == LUMIA_SESSION_DEFAULT && !reuseOutputs
+                && (refresh != null || ("talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
+                && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary_isolate")
+                && LumiaWindowsArc.flag("persist.debug.lumia.arc_exact_primary")
+                && LumiaWindowsArc.enabled(context) && jpegOnlyStandard && !previewIsVideoMode
+                && sessionType == SessionType.SESSIONTYPE_NORMAL && !zslStandard
+                && burst_type == BurstType.BURSTTYPE_NONE && !LumiaWindowsArc.richCaptureActive
+                && !LumiaWindowsArc.fnfActive && !net.sourceforge.opencamera.LumiaLivingImage.wanted
+                && !camera_settings.has_iso && "flash_off".equals(camera_settings.flash_value)));
 
         if( sessionType == SessionType.SESSIONTYPE_EXTENSION ) {
             // check parameters are compatible with extension sessions
@@ -6614,7 +6710,19 @@ public class CameraController2 extends CameraController {
             }
 
             class MyStateCallback extends CameraCaptureSession.StateCallback {
-                private boolean callback_done; // must synchronize on this and notifyAll when setting to true
+                private boolean callback_done; // must synchronize on background_camera_lock
+                private boolean setupDelivered; // selected async success delivered to its UI owner
+                private net.sourceforge.opencamera.LumiaSessionSetupOwner primarySetup; // exact surfaces, assigned once before launch
+
+                // Caller holds background_camera_lock.
+                private boolean ownsSetup() {
+                    return primarySetup != null && primarySetup.matches(primarySetupEpoch, camera,
+                            previewBuilder, surface_texture, imageReader, imageReaderRaw);
+                }
+
+                private boolean ownsAttempt() {
+                    return (refresh == null || pendingPrimaryRefresh == refresh) && ownsSetup();
+                }
 
                 private void onFailure() {
                     if( on_failed != null && !wait_until_started ) {
@@ -6623,6 +6731,9 @@ public class CameraController2 extends CameraController {
                         activity.runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
+                                if (fencePrimarySetup) synchronized (background_camera_lock) {
+                                    if (!ownsAttempt() || app_is_paused) return;
+                                }
                                 if( MyDebug.LOG )
                                     Log.d(TAG, "call on_failed as preview failed to start");
                                 on_failed.run();
@@ -6641,6 +6752,12 @@ public class CameraController2 extends CameraController {
                         throw new RuntimeException(e);
                     }*/
                     synchronized( background_camera_lock ) {
+                        if (fencePrimarySetup && (!ownsAttempt() || app_is_paused)) {
+                            if (session != null) session.close();
+                            callback_done = true;
+                            background_camera_lock.notifyAll();
+                            return;
+                        }
                         if( camera == null ) {
                             if( MyDebug.LOG ) {
                                 Log.d(TAG, "camera is closed");
@@ -6681,9 +6798,20 @@ public class CameraController2 extends CameraController {
                             }
                             previewBuilder.addTarget(video_recorder_surface);
                         }
+                        if (refresh != null) {
+                            // The old preview's AF/AE state must never qualify the next shutter.
+                            fastFocusedNs = 0;
+                            lumiaLastAfState = null;
+                            lumiaAfState = null;
+                            lumiaAfStateNs = 0;
+                            ready_for_capture = false;
+                            has_received_frame = false;
+                            resetCaptureResultInfo();
+                        }
                         try {
                             setRepeatingRequest();
                             success = true;
+                            if (refresh != null) refresh.configuredSession = session;
                             if (windowsFastStill && video_recorder == null)
                                 Log.i(TAG, "RE16_STILL_SESSION shared=" + (target == LUMIA_SESSION_DEFAULT)
                                         + " raw=" + (imageReaderRaw != null));
@@ -6696,6 +6824,7 @@ public class CameraController2 extends CameraController {
                             clearCoherentPreviewExposure();
                             captureSession = null;
                             extensionSession = null;
+                            if (fencePrimarySetup && session != null) session.close();
                         }
                     }
                     synchronized( background_camera_lock ) {
@@ -6711,6 +6840,8 @@ public class CameraController2 extends CameraController {
                                 if( MyDebug.LOG )
                                     Log.d(TAG, "call runnable as preview now started");
                                 synchronized( background_camera_lock ) {
+                                    if (fencePrimarySetup && (!ownsAttempt() || captureSession != session
+                                            || app_is_paused)) return;
                                     if( camera == null ) {
                                         if( MyDebug.LOG ) {
                                             Log.d(TAG, "but camera is closed in the meantime");
@@ -6719,6 +6850,7 @@ public class CameraController2 extends CameraController {
                                         // whilst preview was starting)
                                         return;
                                     }
+                                    if (fencePrimarySetup) setupDelivered = true;
                                 }
                                 runnable.run();
                             }
@@ -6739,6 +6871,11 @@ public class CameraController2 extends CameraController {
 
                 void onConfigureFailed() {
                     synchronized( background_camera_lock ) {
+                        if (fencePrimarySetup && (!ownsAttempt() || app_is_paused)) {
+                            callback_done = true;
+                            background_camera_lock.notifyAll();
+                            return;
+                        }
                         callback_done = true;
                         background_camera_lock.notifyAll();
                     }
@@ -6753,6 +6890,44 @@ public class CameraController2 extends CameraController {
                         Log.d(TAG, "onConfigureFailed: " + session);
                     }
                     onConfigureFailed();
+                }
+
+                @Override
+                public void onClosed(@NonNull CameraCaptureSession session) {
+                    if (fencePrimarySetup) {
+                        final Object closedEpoch;
+                        final CameraDevice closedCamera;
+                        final PrimaryRefresh interrupted;
+                        final boolean setupWasPending;
+                        synchronized (background_camera_lock) {
+                            // Explicit/superseded close invalidated the setup epoch before session.close().
+                            if (!ownsSetup() || captureSession != session) {
+                                super.onClosed(session);
+                                return;
+                            }
+                            closedEpoch = new Object();
+                            primarySetupEpoch = closedEpoch;
+                            closedCamera = camera;
+                            PrimaryRefresh pending = pendingPrimaryRefresh;
+                            interrupted = pending != null && (pending.oldSession == session || pending == refresh)
+                                    ? pending : null;
+                            setupWasPending = !setupDelivered && runnable != null && on_failed != null;
+                            disarmIsolation();
+                            cancelPrimaryIdentity();
+                            clearCoherentPreviewExposure();
+                            captureSession = null;
+                        }
+                        ((Activity)context).runOnUiThread(() -> {
+                            synchronized (background_camera_lock) {
+                                if (primarySetupEpoch != closedEpoch || camera != closedCamera
+                                        || captureSession != null || app_is_paused) return;
+                            }
+                            if (interrupted != null) finishPrimaryRefresh(interrupted, false);
+                            else if (setupWasPending) on_failed.run();
+                            else preview_error_cb.onPreviewSessionClosed();
+                        });
+                    }
+                    super.onClosed(session);
                 }
 
                 /*@Override
@@ -6808,6 +6983,10 @@ public class CameraController2 extends CameraController {
                 }
                 else {
                     surfaces = Arrays.asList(preview_surface, imageReader.getSurface());
+                }
+                if (fencePrimarySetup) {
+                    myStateCallback.primarySetup = new net.sourceforge.opencamera.LumiaSessionSetupOwner(
+                            creatingEpoch, camera, previewBuilder, surface_texture, imageReader, imageReaderRaw);
                 }
                 if( MyDebug.LOG ) {
                     Log.d(TAG, "texture: " + texture);
@@ -6951,6 +7130,12 @@ public class CameraController2 extends CameraController {
                 if( MyDebug.LOG )
                     Log.d(TAG, "create capture session");
                 try {
+                    final Runnable launchFailure = fencePrimarySetup && on_failed != null ? () -> {
+                        synchronized (background_camera_lock) {
+                            if (!myStateCallback.ownsAttempt() || app_is_paused) return;
+                        }
+                        if (on_failed != null) on_failed.run();
+                    } : on_failed;
                     if( ( cameraIdSPhysical != null || want_jpeg_r ) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ) {
                         List<OutputConfiguration> outputs = createOutputConfigurationList(surfaces, preview_surface);
                         /*camera.createCaptureSessionByOutputConfigurations(outputs,
@@ -6972,10 +7157,11 @@ public class CameraController2 extends CameraController {
                                             Log.d(TAG, "don't start session as app is pausing");
                                         return;
                                     }
+                                    if (fencePrimarySetup && !myStateCallback.ownsAttempt()) return;
                                     camera.createCaptureSession(sessionConfiguration);
                                 }
                             }
-                        }, on_failed);
+                        }, launchFailure);
                     }
                     else {
                         launchCameraSession(wait_until_started, new CreateCaptureSessionFunction() {
@@ -6995,12 +7181,13 @@ public class CameraController2 extends CameraController {
                                             Log.d(TAG, "don't start session as app is pausing");
                                         return;
                                     }
+                                    if (fencePrimarySetup && !myStateCallback.ownsAttempt()) return;
                                     camera.createCaptureSession(surfaces,
                                             myStateCallback,
                                             handler);
                                 }
                             }
-                        }, on_failed);
+                        }, launchFailure);
                     }
                     is_video_high_speed = false;
                 }
@@ -7126,6 +7313,9 @@ public class CameraController2 extends CameraController {
 
     public void stopPreview(boolean close_capture_session) {
         synchronized( background_camera_lock ) {
+            primarySetupEpoch = new Object();
+            pendingPrimaryRefresh = null;
+            disarmIsolation();
             cancelPrimaryIdentity();
             if (close_capture_session) dropLumiaSettleWait();
             lumiaViewfinderPaused = true;
@@ -7920,6 +8110,9 @@ public class CameraController2 extends CameraController {
                                 ((RequestTagObject) capture.getTag()).managedPrimary = true;
                                 primaryIdentity = new net.sourceforge.opencamera.LumiaPrimaryArcIdentity(this, exactBuiltSession,
                                         exactBuiltJpeg, exactBuiltRaw, capture, exactBuiltCallback);
+                                if (isolationReserved && isolationJpeg == imageReader && isolationRaw == imageReaderRaw)
+                                    isolationCapture = primaryIdentity;
+                                isolationReserved = false;
                                 primaryIdentity.submitted(captureSession.capture(capture, previewCaptureCallback, handler));
                             } else {
                                 captureSession.capture(capture, previewCaptureCallback, handler);
@@ -9214,6 +9407,98 @@ public class CameraController2 extends CameraController {
         return fake_precapture_use_flash;
     }
     
+    /** Refresh before the next actual shutter's AF/AE path, never while a DNG saver owns an Image. */
+    public boolean refreshPrimaryReadersBeforeFocus(PrimaryRefreshCallback callback) {
+        if (Looper.myLooper() != Looper.getMainLooper() || !callback.isCurrent()) return false;
+        final PrimaryRefresh refresh;
+        synchronized (background_camera_lock) {
+            if (pendingPrimaryRefresh != null) return true;
+            if (!isolationNeedsRefresh || isolationJpeg != imageReader || isolationRaw != imageReaderRaw
+                    || camera == null || app_is_paused || captureSession == null
+                    || sessionType != SessionType.SESSIONTYPE_NORMAL || lumiaSession != LUMIA_SESSION_DEFAULT
+                    || previewIsVideoMode || picture_cb != null || !jpegOnlyStandard
+                    || camera_settings.has_iso || !"flash_off".equals(camera_settings.flash_value)
+                    || zslStandard || onceSession || burst_type != BurstType.BURSTTYPE_NONE
+                    || LumiaWindowsArc.richCaptureActive || LumiaWindowsArc.fnfActive
+                    || net.sourceforge.opencamera.LumiaLivingImage.wanted) return false;
+            refresh = new PrimaryRefresh(camera, captureSession, imageReader, imageReaderRaw, callback);
+            pendingPrimaryRefresh = refresh;
+            isolationNeedsRefresh = false;
+            isolationSessionFenced = true;
+        }
+        Handler main = new Handler(Looper.getMainLooper());
+        // Both normal capture results and configuration callbacks run on CameraBackground.
+        // Drain callbacks already executing before any reader/surface is replaced.
+        final Runnable start = () -> {
+            final boolean canStart;
+            synchronized (background_camera_lock) {
+                if (pendingPrimaryRefresh != refresh) return;
+                if (camera != refresh.camera || app_is_paused) { pendingPrimaryRefresh = null; return; }
+                canStart = captureSession == refresh.oldSession && imageReader == refresh.oldJpeg
+                        && imageReaderRaw == refresh.oldRaw;
+            }
+            if (!refresh.callback.isCurrent()) {
+                synchronized (background_camera_lock) {
+                    if (pendingPrimaryRefresh == refresh) pendingPrimaryRefresh = null;
+                }
+                return;
+            }
+            if (!canStart) { finishPrimaryRefresh(refresh, false); return; }
+            try {
+                createCaptureSession(false, () -> maybeFinishPrimaryRefresh(refresh),
+                        () -> finishPrimaryRefresh(refresh, false), null, false,
+                        LUMIA_SESSION_DEFAULT, false, refresh);
+            } catch (CameraControllerException e) {
+                finishPrimaryRefresh(refresh, false);
+            }
+        };
+        main.postDelayed(() -> finishPrimaryRefresh(refresh, false), 5000);
+        final Handler background = handler;
+        if (background == null || !background.post(() -> main.post(start))) {
+            main.post(() -> finishPrimaryRefresh(refresh, false));
+        }
+        return true;
+    }
+
+    private void maybeFinishPrimaryRefresh(PrimaryRefresh refresh) {
+        synchronized (background_camera_lock) {
+            if (pendingPrimaryRefresh != refresh || !refresh.previewReady
+                    || captureSession != refresh.configuredSession) return;
+        }
+        finishPrimaryRefresh(refresh, true);
+    }
+
+    private void finishPrimaryRefresh(PrimaryRefresh refresh, boolean configured) {
+        // This terminal runs on the UI thread. A replacement Preview must never trigger close/recovery.
+        if (!refresh.callback.isCurrent()) {
+            synchronized (background_camera_lock) {
+                if (pendingPrimaryRefresh == refresh) pendingPrimaryRefresh = null;
+            }
+            return;
+        }
+        boolean ready;
+        synchronized (background_camera_lock) {
+            if (pendingPrimaryRefresh != refresh) return;
+            if (camera != refresh.camera || app_is_paused) {
+                pendingPrimaryRefresh = null;
+                return;
+            }
+            ready = configured && refresh.previewReady && captureSession != null
+                    && captureSession == refresh.configuredSession && captureSession != refresh.oldSession
+                    && imageReader != null && imageReader != refresh.oldJpeg && imageReaderRaw != refresh.oldRaw;
+            if (!ready && captureSession != null && captureSession != refresh.oldSession
+                    && captureSession != refresh.configuredSession) {
+                pendingPrimaryRefresh = null; // a replacement session is not this attempt's resource
+                return;
+            }
+            if (!ready) closeCaptureSession();
+            else pendingPrimaryRefresh = null;
+        }
+        if (!refresh.callback.isCurrent()) return;
+        if (ready) refresh.callback.onReady();
+        else refresh.callback.onFailed();
+    }
+
     @Override
     public void takePicture(final PictureCallback picture, final ErrorCallback error) {
         if( MyDebug.LOG )
@@ -9256,6 +9541,11 @@ public class CameraController2 extends CameraController {
                 return;
             }
             if (zslHistory != null && zslTime == 0) zslPress(0);
+            isolationReserved = isolationFresh && isolationJpeg == imageReader
+                    && isolationRaw == imageReaderRaw;
+            isolationFresh = false;
+            isolationNeedsRefresh = false;
+            isolationCapture = null;
             cancelPrimaryIdentity();
             primaryIdentity = null;
             this.picture_cb = picture;
@@ -9807,6 +10097,8 @@ public class CameraController2 extends CameraController {
             final long coherentReceiptNs = coherentExposureOverlay ? SystemClock.elapsedRealtimeNanos() : 0L;
             final net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact;
             synchronized (background_camera_lock) {
+                if (isolationSessionFenced && (session != captureSession
+                        || pendingPrimaryRefresh != null && session == pendingPrimaryRefresh.oldSession)) return;
                 Object tag = request.getTag();
                 if (tag instanceof RequestTagObject && ((RequestTagObject) tag).managedPrimary) {
                     exact = primaryIdentity;
@@ -9894,6 +10186,29 @@ public class CameraController2 extends CameraController {
             }
             process(request, result);
             processCompleted(session, request, result, exact);
+            // The refresh callback waits for an actual new-session ordinary preview result,
+            // then returns to Preview's existing focus decision, not directly to capture().
+            final PrimaryRefresh readyRefresh;
+            synchronized (background_camera_lock) {
+                PrimaryRefresh pending = pendingPrimaryRefresh;
+                PrimaryRefresh ready = null;
+                if (pending != null && pending.configuredSession == session && captureSession == session
+                        && !pending.readyPosted && request.getTag() == null) {
+                    Integer ae = result.get(CaptureResult.CONTROL_AE_STATE);
+                    Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
+                    Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
+                    if (net.sourceforge.opencamera.LumiaSessionSetupOwner.readyPreview(timestamp,
+                            request.get(CaptureRequest.CONTROL_CAPTURE_INTENT),
+                            request.get(CaptureRequest.CONTROL_AE_MODE), request.get(CaptureRequest.FLASH_MODE),
+                            ae, af, ready_for_capture)) {
+                        pending.previewReady = true;
+                        pending.readyPosted = true;
+                        ready = pending;
+                    }
+                }
+                readyRefresh = ready;
+            }
+            if (readyRefresh != null) ((Activity)context).runOnUiThread(() -> maybeFinishPrimaryRefresh(readyRefresh));
             if (zslStandard && request.getTag() == null) sampleZsl(session, result);
             super.onCaptureCompleted(session, request, result); // API docs say this does nothing, but call it just to be safe (as with Google Camera)
         }
