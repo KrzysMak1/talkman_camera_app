@@ -306,11 +306,13 @@ public abstract class CameraController {
         void onCompleted(); // called after all relevant on*PictureTaken() callbacks have been called and returned
 
         void onPictureTaken(byte[] data);
+        default void onPictureTaken(byte[] data, net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { onPictureTaken(data); }
 
         /** Only called if RAW is requested.
          *  Caller should call raw_image.close() when done with the image.
          */
         void onRawPictureTaken(RawImage raw_image);
+        default void onRawPictureTaken(RawImage raw_image, net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) { onRawPictureTaken(raw_image); }
 
         /** Only called if burst is requested.
          */
