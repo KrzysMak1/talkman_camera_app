@@ -913,8 +913,13 @@ public class ImageSaver extends Thread {
             if( MyDebug.LOG )
                 Log.d(TAG, "add background request");
             int cost = computeRequestCost(is_raw, is_raw ? 1 : request.jpeg_images.size());
-            addRequest(request, cost);
-            success = true; // always return true when done in background
+            boolean admitted = addRequest(request, cost);
+            // The RAW wrapper is transferred only if the real request was queued. A rejected
+            // request has no saver to close Image/DngCreator (or acknowledge its primary lease).
+            // Preserve the existing JPEG background return convention.
+            success = is_raw
+                    ? RawSaveOwnership.admit(admitted, () -> { if (raw_image != null) raw_image.close(); })
+                    : true;
         }
         else {
             // wait for queue to be empty
@@ -934,7 +939,7 @@ public class ImageSaver extends Thread {
 
     /** Adds a request to the background queue, blocking if the queue is already full
      */
-    private void addRequest(Request request, int cost) {
+    private boolean addRequest(Request request, int cost) {
         if( MyDebug.LOG )
             Log.d(TAG, "addRequest, cost: " + cost);
         if( main_activity.isDestroyed() && request.type != Request.Type.ON_DESTROY ) {
@@ -942,7 +947,7 @@ public class ImageSaver extends Thread {
             // is for the ON_DESTROY
             // MainDestroy.onDestroy() does call waitUntilDone(), but this is extra protection in case an image comes in after that.
             Log.e(TAG, "application is destroyed, image lost!");
-            return;
+            return false; // no request accepted, caller still owns any RAW wrapper
         }
         // this should not be synchronized on "this": BlockingQueue is thread safe, and if it's blocking in queue.put(), we'll hang because
         // the saver queue will need to synchronize on "this" in order to notifyAll() the main thread
@@ -990,6 +995,7 @@ public class ImageSaver extends Thread {
                 addDummyRequest();
             }
         }
+        return true; // the real request was admitted, irrespective of optional dummy accounting
     }
 
     private void addDummyRequest() {
