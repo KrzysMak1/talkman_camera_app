@@ -9,10 +9,10 @@ It is a fork of **[Open Camera](https://opencamera.org.uk) 1.56.2** by Mark Harm
 ("Update for release."); the full upstream history is kept and our changes are the commits on top.
 This is not a Microsoft product and not an official Open Camera release. Branch: **`talkman`**.
 
-> **Work in progress.** State of this page: 27 December 2026. The app is made for one phone and one
-> ROM. Build 9665 was used on one RM-1104. Build 9675, made from this
-> source without Windows files inside, runs on that phone since 27 December 2026: front photo and 1080p
-> video checked, rear photo quality **not checked yet**.
+> **Work in progress.** State of this page: 31 December 2026. The app is made for one phone and one
+> ROM. Build 9677, with the viewfinder, photo viewer, settings and icon redrawn after the Windows app, runs on
+> one RM-1104 since 31 December 2026. Build 9678 adds a faster save path that is off by default; it is
+> **not tested on a phone yet**. Rear photo quality is not checked yet.
 
 **Quick links:** [features](#what-this-fork-changes) · [status](#status) · [switches](#switches-for-testing) ·
 [build](#build) · [ROM](https://github.com/KrzysMak1/android_device_msft_talkman)
@@ -20,7 +20,7 @@ This is not a Microsoft product and not an official Open Camera release. Branch:
 | | |
 |---|---|
 | Package | `org.lineageos.lumiacamera` |
-| Version | `1.56.2-lumia.57-re16-x8` (versionCode 9675) |
+| Version | `1.56.2-lumia.58-re16-x11` (versionCode 9678) |
 | Android | minSdk 24, targetSdk 36; made for the talkman ROM, other phones are not supported |
 | Licence | GNU GPL v3 or later ([gpl-3.0.txt](gpl-3.0.txt)) |
 
