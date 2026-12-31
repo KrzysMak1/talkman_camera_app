@@ -16,7 +16,7 @@ public final class LumiaExifIso {
     static final int[] STANDARD = {50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600,
             2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800};
 
-    // ISO 12232 third-stop series over its full range.
+    // Rounded third-stop ISO values that the Windows camera reports, 10 to 16000.
     private static final int[] FULL = {10, 12, 16, 20, 25, 32, 40, 50, 64, 80, 100, 125, 160, 200,
             250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400,
             8000, 10000, 12800, 16000};
