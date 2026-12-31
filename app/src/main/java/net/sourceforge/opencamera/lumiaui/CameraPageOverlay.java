@@ -82,6 +82,16 @@ public final class CameraPageOverlay extends FrameLayout {
     private final PanoramaPreviewView panoramaPreview;
     private final OnBackPressedCallback cancelPanorama;
     private final CaptureButtonView capture;
+    /** CaptureOverlay.xaml: black shutter blink over the preview, under the controls. */
+    private final View blink;
+    /** SliderContainer.xaml: a tap on the viewfinder closes the open Pro dial. */
+    private final View dialScrim;
+    private long slideStarted = -1;
+    private long slideReadyAt = -1;
+    private int slideSign;
+    private final Runnable slideTick = this::slideTick;
+    private final int[] overlayLocation = new int[2];
+    private android.view.ViewTreeObserver.OnPreDrawListener pendingPadding;
     private final DashboardView dashboard;
     private final DashboardButtonView leftMode;
     private final DashboardButtonView rightMode;
@@ -173,6 +183,17 @@ public final class CameraPageOverlay extends FrameLayout {
             });
         }
 
+        blink = new View(activity);
+        blink.setBackgroundColor(0xFF000000);
+        blink.setVisibility(GONE);
+        addView(blink, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        dialScrim = new View(activity);
+        dialScrim.setVisibility(GONE);
+        dialScrim.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        dialScrim.setSoundEffectsEnabled(false);
+        dialScrim.setOnClickListener(v -> closeDial());
+        addView(dialScrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
         // CameraPage.xaml names the slots; placement measured on the Windows screenshot wp_ss_20261120_0015
         // (1440x2560, 1 epx = 4 px, measured from the top of the 48 epx system bar). Windows has no bottom panel:
         // the viewfinder buttons are semi-transparent discs over the preview.
@@ -208,7 +229,9 @@ public final class CameraPageOverlay extends FrameLayout {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, ViewfinderGeometry.PAUSE_X,
                 ViewfinderGeometry.PAUSE_BOTTOM, ViewfinderGeometry.VIEWFINDER_FACE, 46,
                 ViewfinderGeometry.PAUSE_GLYPH);
-        pause.setVisibility(GONE);
+        pause.hideNow();
+        front.slideUp();
+        front.hideNow();
         gallery.setOnClickListener(v -> {
             if (remainingScreens) reviewClickedAt = SystemClock.uptimeMillis();
             activity.clickedLumiaReview(v);
@@ -376,6 +399,80 @@ public final class CameraPageOverlay extends FrameLayout {
         gallery.setThumbnail(bitmap);
     }
 
+    /** Windows: the thumbnail of a new capture pulses in place (blok2.mp4 @8.9 s); nothing flies to it. */
+    public void pulseGallery() {
+        if (windowsUi) gallery.pulse();
+    }
+
+    public void showGuidance(CharSequence text) {
+        if (windowsUi) info.showGuidance(text);
+    }
+
+    public void shutterBlink() {
+        // A panorama takes many frames; Windows does not blink for them.
+        if (!windowsUi || !isShown() || activity.getApplicationInterface().getGyroSensor().isRecording()) return;
+        blink.animate().cancel();
+        blink.setAlpha(0f);
+        blink.setVisibility(VISIBLE);
+        blink.animate().alpha(1f).setDuration(ViewfinderMotion.BLINK_HALF_MS)
+                .withEndAction(() -> blink.animate().alpha(0f).setDuration(ViewfinderMotion.BLINK_HALF_MS)
+                        .withEndAction(() -> blink.setVisibility(GONE)).start())
+                .start();
+    }
+
+    // Mode switch (blok12.mp4 @4.5 s, Viewfinder.xaml SlideStoryboard): the old preview leaves away from the
+    // tapped button, the new one comes in from its side. Only the preview view moves.
+    private static final long SLIDE_FIRST_FRAME_MS = 100;
+
+    private float slideDistance() {
+        // One pixel stays on screen, so the TextureView keeps taking preview frames.
+        return (getWidth() + previewFrame.getWidth() * previewFrame.getScaleX()) / 2f - 1f;
+    }
+
+    private void startModeSlide(boolean leftButton) {
+        Preview preview = activity.getPreview();
+        if (getWidth() == 0 || preview == null || !(preview.getView() instanceof TextureView)) return;
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+        slideSign = ViewfinderMotion.slideDirection(leftButton);
+        slideStarted = SystemClock.uptimeMillis();
+        slideReadyAt = -1;
+        previewFrame.animate().cancel();
+        previewFrame.animate().translationX(slideSign * slideDistance()).setDuration(ViewfinderMotion.SLIDE_MS)
+                .setInterpolator(new android.view.animation.LinearInterpolator()).start();
+        removeCallbacks(slideTick);
+        postDelayed(slideTick, ViewfinderMotion.SLIDE_MS);
+    }
+
+    private void slideTick() {
+        if (slideStarted < 0) return;
+        Preview preview = activity.getPreview();
+        long now = SystemClock.uptimeMillis();
+        boolean ready = preview != null && preview.getCameraController() != null && preview.isPreviewStarted()
+                && !preview.isPreviewStarting() && !preview.isOpeningCamera() && !activity.isCameraReconfiguring();
+        if (!ready) {
+            slideReadyAt = -1;
+        } else if (slideReadyAt < 0) {
+            slideReadyAt = now;
+        }
+        boolean firstFrame = ready && now - slideReadyAt >= SLIDE_FIRST_FRAME_MS;
+        if (!ViewfinderMotion.slideIn(firstFrame, now - slideStarted)) {
+            postDelayed(slideTick, VIEWFINDER_TICK_MS);
+            return;
+        }
+        slideStarted = -1;
+        previewFrame.animate().cancel();
+        previewFrame.setTranslationX(-slideSign * slideDistance());
+        previewFrame.animate().translationX(0f).setDuration(ViewfinderMotion.SLIDE_MS)
+                .setInterpolator(new android.view.animation.LinearInterpolator()).start();
+    }
+
+    private void cancelModeSlide() {
+        removeCallbacks(slideTick);
+        slideStarted = -1;
+        previewFrame.animate().cancel();
+        previewFrame.setTranslationX(0f);
+    }
+
     public void setVideoOperation(boolean inOperation) {
         videoOperation = inOperation;
         refresh();
@@ -390,6 +487,9 @@ public final class CameraPageOverlay extends FrameLayout {
         } else if (!visible) {
             animate().cancel();
             setVisibility(GONE);
+            cancelModeSlide();
+            blink.animate().cancel();
+            blink.setVisibility(GONE);
         }
         Preview preview = activity.getPreview();
         if (remainingScreens) {
@@ -496,11 +596,16 @@ public final class CameraPageOverlay extends FrameLayout {
         boolean showIdleControls = state.showIdleControls && !panoramaActive && !finishingPanorama;
         boolean idle = ready && showIdleControls && (!panorama || panoramaReady)
                 && !preview.isTakingPhotoOrOnTimer();
+        // blok2.mp4 @8.2 s and wp_ss_20261124_0042: while a photo is taken or the timer runs, the mode
+        // buttons disappear and the gallery dims. Windows shows no "processing" text.
+        boolean busy = ready && !recording && preview.isTakingPhotoOrOnTimer();
         updateModeButton(leftMode, state.leftGlyph, idle);
         updateModeButton(rightMode, state.rightGlyph, idle);
-        setIdleControlsVisible(showIdleControls, panoramaActive);
+        leftMode.setSuppressed(busy);
+        rightMode.setSuppressed(busy);
+        setIdleControlsVisible(showIdleControls, panoramaActive, busy);
         if (remainingScreens) showPanoramaSaving(finishingPanorama && !errorShown());
-        pause.setVisibility(state.pauseGlyph == null ? GONE : VISIBLE);
+        pause.setDockVisible(state.pauseGlyph != null);
         if (state.pauseGlyph != null) {
             pause.setGlyph(state.pauseGlyph);
             pause.setSelected(state.showPausedLabel);
@@ -532,8 +637,10 @@ public final class CameraPageOverlay extends FrameLayout {
         String flash = preview.getCurrentFlashValue();
         dashboard.flash.setEnabled((idle || recording) && flashValues().size() > 1);
         updateFlashIcon(flash, inVideo);
-        front.setEnabled(idle && preview.canSwitchCamera());
-        front.setVisibility(showIdleControls && preview.canSwitchCamera() ? VISIBLE : INVISIBLE);
+        // During a capture Windows leaves the front button as it is; a tap does nothing then (canSwitchCamera).
+        boolean frontHeld = busy && !preview.isOnTimer() && !preview.canSwitchCamera();
+        front.setEnabled(idle && preview.canSwitchCamera() || frontHeld);
+        front.setDockVisible(showIdleControls && (preview.canSwitchCamera() || frontHeld));
         refreshPro(); // Values and capabilities belong to the active camera.
         dashboard.timer.setEnabled(idle && !inVideo && !panorama);
         long delay = activity.getApplicationInterface().getTimerPref() / 1000;
@@ -619,6 +726,7 @@ public final class CameraPageOverlay extends FrameLayout {
                     activity.getApplicationInterface().getCameraIdSPhysicalPref(), true), quality);
         }
         editor.apply();
+        dashboard.slowMotion.pulse();
         if (on) {
             showHint(FtuOverlayView.Page.SLOW_MOTION);
         }
@@ -639,6 +747,21 @@ public final class CameraPageOverlay extends FrameLayout {
         super.onLayout(changed, left, top, right, bottom);
         placePreview();
         keepAboveNavigationBar();
+        // Scrims and pages cover the whole window, also the part kept free for the navigation bar.
+        coverWindow(blink);
+        coverWindow(dialScrim);
+        coverWindow(errorOverlay);
+        coverWindow(suspended);
+        coverWindow(panoramaSaving);
+        placeRail();
+    }
+
+    private void coverWindow(View view) {
+        if (view == null || view.getVisibility() == GONE
+                || (getPaddingBottom() == 0 && getPaddingTop() == 0)) return;
+        view.measure(MeasureSpec.makeMeasureSpec(getWidth(), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(getHeight(), MeasureSpec.EXACTLY));
+        view.layout(0, 0, getWidth(), getHeight());
     }
 
     @Override
@@ -647,18 +770,42 @@ public final class CameraPageOverlay extends FrameLayout {
         return super.onApplyWindowInsets(insets);
     }
 
-    /** Android 15+ is always edge-to-edge: keep the controls where they are on Android 12L, where the
-     *  window ends at the navigation bar. The preview stays full screen. */
+    /** Keeps the controls in one place whether the navigation bar is shown or hidden: the window may end at
+     *  the bar (Android 12L, bar shown), grow under it (bar hidden) or always cover it (Android 15+). The
+     *  preview stays full screen. */
     private void keepAboveNavigationBar() {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM) return;
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return;
         android.view.WindowInsets insets = getRootWindowInsets();
         if (insets == null) return;
-        android.graphics.Insets bar = insets.getInsetsIgnoringVisibility(
-                android.view.WindowInsets.Type.navigationBars());
-        if (bar.left != getPaddingLeft() || bar.top != getPaddingTop()
-                || bar.right != getPaddingRight() || bar.bottom != getPaddingBottom()) {
-            post(() -> setPadding(bar.left, bar.top, bar.right, bar.bottom));
+        int type = android.view.WindowInsets.Type.navigationBars();
+        android.graphics.Insets window = insets.getInsetsIgnoringVisibility(type);
+        android.view.WindowMetrics display = activity.getWindowManager().getMaximumWindowMetrics();
+        int navigationBar = Math.max(window.bottom,
+                display.getWindowInsets().getInsetsIgnoringVisibility(type).bottom);
+        getLocationOnScreen(overlayLocation);
+        boolean edgeToEdge = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM;
+        int left = edgeToEdge ? window.left : 0;
+        int top = edgeToEdge ? window.top : 0;
+        int right = edgeToEdge ? window.right : 0;
+        int bottom = ViewfinderMotion.bottomPadding(overlayLocation[1] + getHeight(),
+                display.getBounds().height(), navigationBar);
+        if (pendingPadding != null) {
+            getViewTreeObserver().removeOnPreDrawListener(pendingPadding);
+            pendingPadding = null;
         }
+        if (left == getPaddingLeft() && top == getPaddingTop()
+                && right == getPaddingRight() && bottom == getPaddingBottom()) return;
+        // Apply before the frame is drawn, so the controls never show at the wrong height.
+        pendingPadding = new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                getViewTreeObserver().removeOnPreDrawListener(this);
+                pendingPadding = null;
+                setPadding(left, top, right, bottom);
+                return false;
+            }
+        };
+        getViewTreeObserver().addOnPreDrawListener(pendingPadding);
     }
 
     private void placePreview() {
@@ -737,6 +884,9 @@ public final class CameraPageOverlay extends FrameLayout {
                     enterPanorama ? "preference_photo_mode_panorama" : "preference_photo_mode_std").apply();
         }
         boolean wasVideo = activity.getPreview().isVideo();
+        if (changePhotoMode || wasVideo != (glyph == WinGlyphs.VIDEO)) {
+            startModeSlide(button == leftMode);
+        }
         if (wasVideo != (glyph == WinGlyphs.VIDEO)) {
             activity.clickedSwitchVideo(button);
         }
@@ -773,8 +923,8 @@ public final class CameraPageOverlay extends FrameLayout {
         }
     }
 
-    private void setIdleControlsVisible(boolean visible, boolean panoramaActive) {
-        gallery.setEnabled(visible);
+    private void setIdleControlsVisible(boolean visible, boolean panoramaActive, boolean busy) {
+        gallery.setEnabled(visible && !busy);
         settings.setEnabled(visible);
         for (DashboardButtonView button : new DashboardButtonView[] {leftMode, rightMode, settings, gallery}) {
             button.setDockVisible(visible);
@@ -798,6 +948,7 @@ public final class CameraPageOverlay extends FrameLayout {
 
     // review 23.11 #9: Cancel all viewfinder loops when the activity or view leaves the foreground.
     private void stopOverlayCallbacks() {
+        cancelModeSlide();
         cancelPanorama.setEnabled(false);
         removeCallbacks(suspendedCheck);
         removeCallbacks(stage4Tick);
@@ -946,15 +1097,26 @@ public final class CameraPageOverlay extends FrameLayout {
         if (show && panoramaSaving == null) {
             panoramaSaving = new TextView(activity);
             panoramaSaving.setBackgroundColor(0x80000000);
-            panoramaSaving.setText(R.string.win_NLNokiaCameraProcessingText);
+            panoramaSaving.setText(R.string.win_WindowsCameraPanoramaSaving);
             panoramaSaving.setTextColor(WinPalette.GLYPH);
             panoramaSaving.setTypeface(WinFonts.LIGHT.get(activity));
-            panoramaSaving.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Epx.px(activity, 42));
-            panoramaSaving.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            panoramaSaving.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Epx.px(activity, 22));
+            panoramaSaving.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             panoramaSaving.setIncludeFontPadding(false);
             panoramaSaving.setClickable(true);
             panoramaSaving.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-            addView(panoramaSaving, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            // Under the capture button, which Windows does not dim.
+            addView(panoramaSaving, indexOfChild(capture),
+                    new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        }
+        if (show) {
+            // Baseline 21 epx above the middle of the display.
+            android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+            activity.getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
+            getLocationOnScreen(overlayLocation);
+            int top = Math.max(0, metrics.heightPixels / 2 - overlayLocation[1] - px(21)
+                    + panoramaSaving.getPaint().getFontMetricsInt().ascent);
+            if (panoramaSaving.getPaddingTop() != top) panoramaSaving.setPadding(0, top, 0, 0);
         }
         if (panoramaSaving != null) panoramaSaving.setVisibility(show ? VISIBLE : GONE);
     }
@@ -1142,7 +1304,11 @@ public final class CameraPageOverlay extends FrameLayout {
     private boolean trimLatestVideo() {
         Uri uri = activity.getApplicationInterface().getLastRecordedVideoUri();
         if (uri == null) {
-            Toast.makeText(activity, R.string.lumia_trim_no_video, Toast.LENGTH_SHORT).show();
+            if (windowsUi) {
+                info.showGuidance(R.string.lumia_trim_no_video);
+            } else {
+                Toast.makeText(activity, R.string.lumia_trim_no_video, Toast.LENGTH_SHORT).show();
+            }
         } else {
             Intent intent = new Intent(activity, VideoTrimActivity.class).setData(uri);
             if ("content".equals(uri.getScheme())) {
@@ -1321,10 +1487,12 @@ public final class CameraPageOverlay extends FrameLayout {
             // review 23.11 #12: Animate to the nearest equivalent rotation.
             float current = v.getRotation();
             float delta = ((degrees - current) % 360f + 540f) % 360f - 180f;
-            v.animate().rotation(current + delta).setDuration(500)
-                    .setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator()).start();
+            // DashboardButton.xaml: 0.5 s ExponentialEase EaseInOut.
+            v.animate().rotation(current + delta).setDuration(ViewfinderMotion.ROTATION_MS)
+                    .setInterpolator(ViewfinderMotion::easeInOut).start();
         }
-        info.animate().cancel();
+        zoom.setGlyphRotation(degrees);
+        info.setReadingRotation(degrees);
         dial.setLabelOrientation(degrees, true); // labels upright like the icons (clockwise degrees)
     }
 
@@ -1432,6 +1600,7 @@ public final class CameraPageOverlay extends FrameLayout {
         dialVideo = preview.isVideo();
         dialPhotoMode = activity.getApplicationInterface().getPhotoMode();
         openItem = item;
+        dialScrim.setVisibility(VISIBLE);
         dashboard.setActiveDial(item);
         dialAppliedIndex = ProDialBinding.index(item.spec, storedPro(dialCamera.getCameraId()));
         dial.setValueIndex(dialAppliedIndex);
@@ -1441,6 +1610,7 @@ public final class CameraPageOverlay extends FrameLayout {
     }
 
     private void closeDial() {
+        dialScrim.setVisibility(GONE);
         if (openItem != null) {
             openItem.setValueIndex(dialAppliedIndex);
             dashboard.setActiveDial(null);
@@ -1535,6 +1705,7 @@ public final class CameraPageOverlay extends FrameLayout {
             Preview preview = activity.getPreview();
             int next = (values.indexOf(preview.getCurrentFlashValue()) + 1) % values.size();
             preview.updateFlash(values.get(next));
+            dashboard.flash.pulse();
             // Windows caption (LensTitle) for the new flash state
             String v = values.get(next);
             info.showTitle(v.equals("flash_auto") ? R.string.win_NLNokiaCameraFlashAutoInfoText
@@ -1566,6 +1737,7 @@ public final class CameraPageOverlay extends FrameLayout {
     private void cycleTimer() {
         String current = preferences.getString(PreferenceKeys.TimerPreferenceKey, "0");
         preferences.edit().putString(PreferenceKeys.TimerPreferenceKey, next(TIMER_VALUES, current)).apply();
+        dashboard.timer.pulse();
         refresh();
         info.showTitle(dashboard.timer.getContentDescription());
     }
@@ -1609,6 +1781,7 @@ public final class CameraPageOverlay extends FrameLayout {
             // Windows ShowRichCaptureFtu: HDR text or Rich HDR text with jit_rich_capture.png
             showHint("on".equals(value) ? FtuOverlayView.Page.HDR : FtuOverlayView.Page.RICH_HDR);
         }
+        dashboard.rich.pulse();
         int label = RICH_LABELS[Arrays.asList(RICH_VALUES).indexOf(value)];
         if (!oldMode.equals(newMode)) {
             activity.updateForSettings(true, activity.getString(label));

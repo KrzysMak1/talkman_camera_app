@@ -3,7 +3,7 @@ package net.sourceforge.opencamera.lumiaui;
 
 /** Geometry in epx and guidance derived from the Open Camera panorama target. */
 final class PanoramaGuidanceState {
-    enum Panning { CONTINUE, SLOWLY }
+    enum Panning { CONTINUE, SLOWLY, SLOW_DOWN }
     enum Tilt { NONE, UP, DOWN }
 
     static final float BAND_HEIGHT = 126f;                 // wp_ss_20261124_0059–0062
@@ -37,8 +37,8 @@ final class PanoramaGuidanceState {
     private PanoramaGuidanceState() {}
 
     static Panning panning(float rightwardSpeed, boolean rejectedFrame) {
-        return rejectedFrame || rightwardSpeed > FAST_PAN_RAD_PER_SEC
-                || rightwardSpeed < REVERSE_PAN_RAD_PER_SEC ? Panning.SLOWLY : Panning.CONTINUE;
+        if (rightwardSpeed > FAST_PAN_RAD_PER_SEC) return Panning.SLOW_DOWN;
+        return rejectedFrame || rightwardSpeed < REVERSE_PAN_RAD_PER_SEC ? Panning.SLOWLY : Panning.CONTINUE;
     }
 
     static Tilt tilt(float pitchError, float targetTolerance) {

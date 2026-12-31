@@ -36,6 +36,9 @@ public final class ZoomSliderView extends View {
     private Orientation orientation = Orientation.HORIZONTAL;
     private OnZoomChangedListener listener;
     private ValueAnimator fade;
+    private ValueAnimator rotation;
+    private float glyphRotation;
+    private int glyphRotationTarget;
     private boolean showing;
     private Hit gesture = Hit.NONE;
     private boolean buttonPressed;
@@ -72,6 +75,27 @@ public final class ZoomSliderView extends View {
     public void setZoom(float value) {
         zoom.setZoom(value);
         invalidate();
+    }
+
+    /** ZoomButton.xaml IconRotationStoryboard: the glyphs turn with the device, the slider stays. */
+    void setGlyphRotation(int degrees) {
+        if (degrees == glyphRotationTarget) {
+            return;
+        }
+        glyphRotationTarget = degrees;
+        if (rotation != null) {
+            rotation.cancel();
+        }
+        float from = glyphRotation;
+        float delta = ((degrees - from) % 360f + 540f) % 360f - 180f;
+        rotation = ValueAnimator.ofFloat(from, from + delta);
+        rotation.setDuration(ViewfinderMotion.ROTATION_MS);
+        rotation.setInterpolator(ViewfinderMotion::easeInOut);
+        rotation.addUpdateListener(animation -> {
+            glyphRotation = (float) animation.getAnimatedValue();
+            invalidate();
+        });
+        rotation.start();
     }
 
     public void setOnZoomChangedListener(OnZoomChangedListener listener) {
@@ -181,14 +205,20 @@ public final class ZoomSliderView extends View {
         glyph = WinFonts.glyph(WinFonts.CAM, glyph);
         float halfFace = px(BUTTON_FACE / 2f);
         float radius = px(BUTTON_RADIUS);
-        paint.setColor(gesture == button && buttonPressed ? PRESSED_COLOR : BUTTON_COLOR);
+        // ZoomButton.xaml Disabled: nothing left to zoom in this direction.
+        boolean disabled = button == Hit.PLUS ? zoom.fraction() >= 1f : zoom.fraction() <= 0f;
+        paint.setColor(disabled ? WinPalette.DISABLED_FACE
+                : gesture == button && buttonPressed ? PRESSED_COLOR : BUTTON_COLOR);
         canvas.drawRoundRect(x - halfFace, y - halfFace, x + halfFace, y + halfFace,
                 radius, radius, paint);
 
-        paint.setColor(WinPalette.GLYPH);
+        paint.setColor(disabled ? WinPalette.DISABLED_ZOOM_GLYPH : WinPalette.GLYPH);
         paint.setTextSize(px(GLYPH_SIZE));
         paint.getTextBounds(glyph, 0, glyph.length(), glyphBounds);
+        canvas.save();
+        canvas.rotate(glyphRotation, x, y);
         canvas.drawText(glyph, x - glyphBounds.exactCenterX(), y - glyphBounds.exactCenterY(), paint);
+        canvas.restore();
     }
 
     @Override

@@ -14,6 +14,7 @@ import android.widget.Button;
  *  = Segoe UI Regular 11 epx; "auto" (dimmed) ~50% white, set values white (blok5 @59.00 "400"). */
 final class ProItemView extends View {
     static final float SLOT = 48;
+    private static final float PRESSED_FACE_EPX = 36;
     private static final float ICON_Y = 11;
     private static final float VALUE_Y = 11 + 25.5f;
     // Full-res wp_ss_20261124: icon ink WB 13.5x7.0, ISO 14.5x7.0, shutter/EV 14x14 epx = CamMDL2 16 em (0021);
@@ -83,6 +84,11 @@ final class ProItemView extends View {
         float cx = getWidth() / 2f;
         float scale = getHeight() / Epx.px(getContext(), SLOT);
         boolean enabled = isEnabled();
+        // DashboardProButton.xaml declares no pressed state; same BaseLow face as the other buttons.
+        if (enabled && isPressed()) {
+            paint.setColor(WinPalette.PRESSED_FACE);
+            canvas.drawCircle(cx, getHeight() / 2f, Epx.px(getContext(), PRESSED_FACE_EPX / 2f), paint);
+        }
         // icon (CamMDL2 thumb glyph of the dial)
         paint.setTypeface(WinFonts.CAM.get(getContext()));
         paint.setTextSize(Epx.px(getContext(), ICON_SIZE));

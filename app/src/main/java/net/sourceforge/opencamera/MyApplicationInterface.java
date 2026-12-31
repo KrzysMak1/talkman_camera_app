@@ -2944,14 +2944,19 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public void onFailedReconnectError() {
-        main_activity.getPreview().showToast(null, R.string.failed_to_reconnect_camera);
+        if( !main_activity.showWindowsError(R.string.win_NLNokiaCameraRestartTitleText,
+                R.string.win_NLNokiaCameraRestartExplanationText) )
+            main_activity.getPreview().showToast(null, R.string.failed_to_reconnect_camera);
     }
 
     @Override
     public void onFailedCreateVideoFileError() {
         if( MyDebug.LOG )
             Log.d(TAG, "onFailedCreateVideoFileError");
-        main_activity.getPreview().showToast(null, R.string.failed_to_save_video);
+        if( main_activity.isWindowsCameraUi() )
+            LumiaVideoLimits.showFailed(main_activity);
+        else
+            main_activity.getPreview().showToast(null, R.string.failed_to_save_video);
     }
 
     @Override
@@ -3010,8 +3015,11 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         n_capture_images_raw = 0;
         LumiaWindowsArc.captureStarted();
         drawPreview.onCaptureStarted();
-        if( !main_activity.lastContinuousFastBurst() )
+        if( !main_activity.lastContinuousFastBurst() ) {
             main_activity.playWindowsSound(WinSound.SHUTTER);
+            if( !used_front_screen_flash ) // the screen is the flash, don't blacken it
+                main_activity.blinkWindowsShutter();
+        }
 
         if( getPhotoMode() == PhotoMode.X_Night ) {
             main_activity.getPreview().showToast(null, R.string.preference_nr_mode_low_light_message, true);
@@ -3094,6 +3102,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         if( MyDebug.LOG )
             Log.d(TAG, "updateThumbnail");
         main_activity.updateGalleryIcon(thumbnail);
+        main_activity.pulseWindowsGallery();
         drawPreview.updateThumbnail(thumbnail, is_video, true);
         if( !is_video && this.getPausePreviewPref() && main_activity.getPreview().isPreviewPaused() ) {
             drawPreview.showLastImage();

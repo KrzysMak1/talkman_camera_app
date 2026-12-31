@@ -558,7 +558,7 @@ public class DrawPreview {
         if( want_thumbnail_animation && applicationInterface.getThumbnailAnimationPref() ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "thumbnail_anim started");
-            thumbnail_anim = true;
+            thumbnail_anim = !main_activity.isWindowsCameraUi(); // the Windows UI pulses the gallery button instead
             thumbnail_anim_start_ms = System.currentTimeMillis();
             test_thumbnail_anim_count++;
             if( MyDebug.LOG )
@@ -2242,7 +2242,7 @@ public class DrawPreview {
                     }
                 }
             }
-            else if( taking_picture && capture_started && !is_preview_paused ) {
+            else if( taking_picture && capture_started && !is_preview_paused && !main_activity.isWindowsCameraUi() ) {
                 if( camera_controller.isCapturingBurst() ) {
                     int n_burst_taken = camera_controller.getNBurstTaken() + 1;
                     int n_burst_total = camera_controller.getBurstTotal();
@@ -2273,7 +2273,7 @@ public class DrawPreview {
                     }
                 }
             }
-            else if( image_queue_full ) {
+            else if( image_queue_full && !main_activity.isWindowsCameraUi() ) {
                 // still display this message even when preview is paused, to make it clear why user can't take more photos
                 // yet
                 if( ((int)(time_ms / 500)) % 2 == 0 ) {
@@ -2286,7 +2286,7 @@ public class DrawPreview {
                 }
             }
 
-            if( preview.supportsZoom() && show_zoom_pref && preview.isPreviewStarted() && !is_preview_paused ) {
+            if( preview.supportsZoom() && show_zoom_pref && preview.isPreviewStarted() && !is_preview_paused && !main_activity.isWindowsCameraUi() ) {
                 // don't show if preview not started - otherwise if we're not waiting on UI thread for preview to start (see wait_until_started in
                 // Preview and CameraController), we may see incorrect zoom being shown until preview has started, as in Preview.setupCamera() we only
                 // set the default zoom for CameraController once preview has started
@@ -2852,7 +2852,7 @@ public class DrawPreview {
     private void doFocusAnimation(Canvas canvas, long time_ms) {
         Preview preview = main_activity.getPreview();
         CameraController camera_controller = preview.getCameraController();
-        if( camera_controller != null && continuous_focus_moving && !taking_picture ) {
+        if( camera_controller != null && continuous_focus_moving && !taking_picture && !main_activity.isWindowsCameraUi() ) {
             // we don't display the continuous focusing animation when taking a photo - and can also give the impression of having
             // frozen if we pause because the image saver queue is full
             long dt = time_ms - continuous_focus_moving_ms;
@@ -3096,7 +3096,7 @@ public class DrawPreview {
             device_ui_rotation = MainActivity.getRotationFromSystemOrientation(system_orientation);
         }
 
-        if( camera_controller != null && taking_picture && !front_screen_flash && take_photo_border_pref ) {
+        if( camera_controller != null && taking_picture && !front_screen_flash && take_photo_border_pref && !main_activity.isWindowsCameraUi() ) { // Windows UI blinks black
             p.setColor(Color.WHITE);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(stroke_width);

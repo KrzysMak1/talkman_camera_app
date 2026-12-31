@@ -6527,7 +6527,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 videoFileInfo = new VideoFileInfo();
                 applicationInterface.cameraInOperation(false, true);
                 this.reconnectCamera(true);
-                this.showToast(null, R.string.video_no_free_space);
+                if( !((MainActivity)getContext()).showWindowsError(R.string.win_NLNokiaCameraMemoryFullDialogTitleText,
+                        R.string.win_NLNokiaCameraFreeSomeSpaceDialogText) )
+                    this.showToast(null, R.string.video_no_free_space);
             }
         }
     }
@@ -6617,8 +6619,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                                 // but still need to check that the camera hasn't closed or the task halted, since TimerTask.run() started
                                 if( camera_controller != null && batteryCheckVideoTimerTask != null ) {
                                     stopVideo(false);
-                                    String toast = getContext().getResources().getString(R.string.video_power_critical);
-                                    showToast(null, toast); // show the toast afterwards, as we're hogging the UI thread here, and media recorder takes time to stop
+                                    if( !((MainActivity)getContext()).showWindowsError(R.string.win_NLNokiaCameraLowBatteryDialogTitleText,
+                                            R.string.win_NLNokiaCameraLowBatteryDialogText) ) {
+                                        String toast = getContext().getResources().getString(R.string.video_power_critical);
+                                        showToast(null, toast); // show the toast afterwards, as we're hogging the UI thread here, and media recorder takes time to stop
+                                    }
                                 }
                                 else {
                                     if( MyDebug.LOG )
@@ -6895,7 +6900,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                         if( !focus_shot.claim(shot) )
                             return;
                         ensureFlashCorrect(); // need to call this in case user takes picture before startup focus completes!
-                        if( lumia_refocus && !success )
+                        if( lumia_refocus && !success && !((MainActivity)getContext()).isWindowsCameraUi() )
                             showToast(null, "Nie udało się potwierdzić ostrości. Ustabilizuj telefon i wybierz wyraźny szczegół.", false);
                         prepareAutoFocusPhoto();
                         takePhotoWhenFocused(continuous_fast_burst);
@@ -7696,7 +7701,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             if( MyDebug.LOG )
                 Log.d(TAG, "take_photo_after_autofocus is set");
             if( !cancelled && !success && camera_controller instanceof net.sourceforge.opencamera.cameracontroller.CameraController1 &&
-                net.sourceforge.opencamera.LumiaControls.rearStillAutoMode(camera_controller.getCameraId()) )
+                net.sourceforge.opencamera.LumiaControls.rearStillAutoMode(camera_controller.getCameraId()) &&
+                !((MainActivity)getContext()).isWindowsCameraUi() )
                 showToast(null, "Nie udało się potwierdzić ostrości. Ustabilizuj telefon i wybierz wyraźny szczegół.", false);
             prepareAutoFocusPhoto();
             takePhotoWhenFocused(false);
@@ -8824,6 +8830,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         //final boolean use_fake_toast = true;
         //final boolean use_fake_toast = old_use_fake_toast;
         if( !applicationInterface.getShowToastsPref() ) {
+            return;
+        }
+        // Fake toasts are status messages; the Windows viewfinder shows none. Errors use real toasts.
+        if( use_fake_toast && ((MainActivity)getContext()).absorbWindowsToast(message) ) {
             return;
         }
 

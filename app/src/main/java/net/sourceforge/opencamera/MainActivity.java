@@ -5831,6 +5831,26 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         return cameraPageOverlay != null && cameraPageOverlay.isWindowsUi();
     }
 
+    /** Windows viewfinder: no status toasts. The few that report a problem show as guidance text.
+     *  Returns false when the Windows interface is off. */
+    public boolean absorbWindowsToast(String message) {
+        if( !isWindowsCameraUi() )
+            return false;
+        if( message.equals(getString(R.string.permission_record_audio_not_available))
+                || message.equals(getString(R.string.location_not_available))
+                || message.equals(getString(R.string.lumia_manual_seed_unavailable)) )
+            cameraPageOverlay.post(() -> cameraPageOverlay.showGuidance(message));
+        return true;
+    }
+
+    void blinkWindowsShutter() {
+        cameraPageOverlay.post(cameraPageOverlay::shutterBlink);
+    }
+
+    void pulseWindowsGallery() {
+        cameraPageOverlay.post(cameraPageOverlay::pulseGallery);
+    }
+
     void refreshCameraPageOverlayForVideoOperation(boolean inOperation) {
         cameraPageOverlay.post(() -> cameraPageOverlay.setVideoOperation(inOperation));
     }

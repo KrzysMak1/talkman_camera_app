@@ -21,7 +21,8 @@ public class PanoramaGuidanceStateTest {
     public void panningGuidanceDistinguishesFastReverseAndRejectedMotion() {
         assertEquals(PanoramaGuidanceState.Panning.CONTINUE, PanoramaGuidanceState.panning(0f, false));
         assertEquals(PanoramaGuidanceState.Panning.CONTINUE, PanoramaGuidanceState.panning(radians(20), false));
-        assertEquals(PanoramaGuidanceState.Panning.SLOWLY, PanoramaGuidanceState.panning(radians(20.1f), false));
+        assertEquals(PanoramaGuidanceState.Panning.SLOW_DOWN, PanoramaGuidanceState.panning(radians(20.1f), false));
+        assertEquals(PanoramaGuidanceState.Panning.SLOW_DOWN, PanoramaGuidanceState.panning(radians(30), true));
         assertEquals(PanoramaGuidanceState.Panning.CONTINUE, PanoramaGuidanceState.panning(radians(-2), false));
         assertEquals(PanoramaGuidanceState.Panning.SLOWLY, PanoramaGuidanceState.panning(radians(-2.1f), false));
         assertEquals(PanoramaGuidanceState.Panning.SLOWLY, PanoramaGuidanceState.panning(0f, true));

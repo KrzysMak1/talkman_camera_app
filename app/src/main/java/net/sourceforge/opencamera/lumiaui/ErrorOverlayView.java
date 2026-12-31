@@ -2,9 +2,8 @@
 package net.sourceforge.opencamera.lumiaui;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -24,7 +23,6 @@ import java.util.Map;
 public final class ErrorOverlayView extends FrameLayout {
     private static final int SCRIM = 0xCC000000; // ErrorOverlay.xaml root Background.
     private static final int BODY_COLOR = 0xFFD3D3D3; // AccessibleBodyTextBlock.xaml Foreground.
-    private static final int ACCENT = 0xFF3E65FF; // Lumia port accent specified for these screens.
     private static final float TOP = 80; // ErrorOverlay.xaml grid Margin.Top.
     private static final float INSET = 50; // ErrorOverlay.xaml TitleCtrl and MsgCtrl horizontal padding.
     private static final float TITLE_MARGIN = 12; // ErrorOverlay.xaml TitleCtrl vertical margin.
@@ -83,8 +81,12 @@ public final class ErrorOverlayView extends FrameLayout {
         dismiss.setMinimumWidth(px(BUTTON_WIDTH));
         dismiss.setMinimumHeight(px(BUTTON_HEIGHT));
         dismiss.setPadding(0, 0, 0, 0);
-        dismiss.setBackground(new RippleDrawable(ColorStateList.valueOf(WinPalette.DISABLED_GLYPH),
-                new ColorDrawable(ACCENT), null));
+        // ErrorOverlay.xaml uses the default Windows Button: flat, no ripple.
+        StateListDrawable face = new StateListDrawable();
+        face.addState(new int[] {android.R.attr.state_pressed}, new ColorDrawable(WinPalette.BUTTON_PRESSED_FACE));
+        face.addState(new int[0], new ColorDrawable(WinPalette.BUTTON_FACE));
+        dismiss.setBackground(face);
+        dismiss.setStateListAnimator(null);
         dismiss.setText(R.string.win_NLNokiaCameraOkButtonText);
         dismiss.setOnClickListener(v -> dismiss());
         LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(

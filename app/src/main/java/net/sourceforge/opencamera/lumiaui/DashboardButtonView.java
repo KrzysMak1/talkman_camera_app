@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera.lumiaui;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -24,7 +27,11 @@ final class DashboardButtonView extends View {
     private WinGlyphs glyph;
     private Bitmap thumbnail;
     private ObjectAnimator iconRotation;
+    private ValueAnimator pulse;
     private boolean dockVisible = true;
+    private boolean suppressed;
+    /** Way to the nearest screen edge for the show/hide slide: -1 up, +1 down. */
+    private int slideSign = 1;
 
     /** Disc behind the glyph (Windows viewfinder buttons: semi-transparent dark circle over the preview). */
     private final boolean disc;
@@ -58,17 +65,78 @@ final class DashboardButtonView extends View {
             return;
         }
         dockVisible = visible;
-        animate().cancel();
+        // No cancel(): it would also stop a running rotation. The new alpha and slide replace the old ones.
+        float away = slideSign * Epx.px(getContext(), ViewfinderMotion.DOCK_SLIDE);
         if (visible) {
-            setVisibility(VISIBLE);
+            if (getVisibility() != VISIBLE) {
+                setAlpha(0f);
+                setTranslationY(away);
+            }
+            setVisibility(suppressed ? INVISIBLE : VISIBLE);
         }
-        animate().alpha(visible ? 1f : 0f).setDuration(300)
-                .setInterpolator(t -> visible ? 1f - exponentialIn(1f - t) : exponentialIn(t))
+        animate().alpha(visible ? 1f : 0f).translationY(visible ? 0f : away)
+                .setDuration(ViewfinderMotion.DOCK_MS)
+                .setInterpolator(t -> visible ? ViewfinderMotion.easeOut(t) : ViewfinderMotion.easeIn(t))
                 .withEndAction(() -> {
-                    if (!visible) {
+                    if (!dockVisible) {
                         setVisibility(GONE);
                     }
                 }).start();
+    }
+
+    /** Buttons at the top slide up when hidden, the others slide down. */
+    void slideUp() {
+        slideSign = -1;
+    }
+
+    /** Start hidden, so the first show slides in. */
+    void hideNow() {
+        dockVisible = false;
+        animate().cancel();
+        setAlpha(0f);
+        setTranslationY(slideSign * Epx.px(getContext(), ViewfinderMotion.DOCK_SLIDE));
+        setVisibility(GONE);
+    }
+
+    /** Windows hides the mode buttons at once while a photo is taken and brings them back the same way. */
+    void setSuppressed(boolean suppress) {
+        suppressed = suppress;
+        if (dockVisible) {
+            setVisibility(suppress ? INVISIBLE : VISIBLE);
+        }
+    }
+
+    /** ViewfinderButton.xaml PulseStoryboard: the value behind the button changed. */
+    void pulse() {
+        if (pulse != null) {
+            pulse.cancel();
+        }
+        pulse = ValueAnimator.ofInt(0, (int) ViewfinderMotion.PULSE_MS);
+        pulse.setStartDelay(ViewfinderMotion.PULSE_DELAY_MS);
+        pulse.setDuration(ViewfinderMotion.PULSE_MS);
+        pulse.setInterpolator(new android.view.animation.LinearInterpolator());
+        pulse.addUpdateListener(animation -> setScale(
+                ViewfinderMotion.pulseScale((int) animation.getAnimatedValue())));
+        pulse.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                setScale(1f);
+            }
+        });
+        pulse.start();
+    }
+
+    private void setScale(float scale) {
+        setScaleX(scale);
+        setScaleY(scale);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (pulse != null) {
+            pulse.cancel();
+        }
+        super.onDetachedFromWindow();
     }
 
     void animateIconRotation(int startRotation) {
@@ -77,13 +145,8 @@ final class DashboardButtonView extends View {
         }
         iconRotation = ObjectAnimator.ofFloat(this, ROTATION, startRotation, 0f);
         iconRotation.setDuration(500);
-        iconRotation.setInterpolator(t -> t < 0.5f ? exponentialIn(t * 2f) / 2f
-                : 1f - exponentialIn((1f - t) * 2f) / 2f);
+        iconRotation.setInterpolator(ViewfinderMotion::easeInOut);
         iconRotation.start();
-    }
-
-    private static float exponentialIn(float t) {
-        return (float) (Math.expm1(2 * t) / Math.expm1(2));
     }
 
     void setThumbnail(Bitmap bitmap) {
@@ -128,9 +191,13 @@ final class DashboardButtonView extends View {
             return;
         }
 
-        boolean highlighted = isEnabled() && (isSelected() || isPressed());
+        boolean highlighted = isEnabled() && isSelected();
         if (highlighted) {
             paint.setColor(WinPalette.SELECTED_FACE);
+            canvas.drawCircle(x, y, faceSize / 2f, paint);
+        } else if (isEnabled() && isPressed()) {
+            // ViewfinderButton.xaml Pressed: BaseLow face, the glyph stays white.
+            paint.setColor(WinPalette.PRESSED_FACE);
             canvas.drawCircle(x, y, faceSize / 2f, paint);
         } else if (disc) {
             paint.setColor(WinPalette.DOCK);
