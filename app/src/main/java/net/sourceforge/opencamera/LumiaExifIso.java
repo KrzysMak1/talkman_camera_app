@@ -16,7 +16,8 @@ public final class LumiaExifIso {
     static final int[] STANDARD = {50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600,
             2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800};
 
-    private static final int[] WINDOWS = {10, 12, 16, 20, 25, 32, 40, 50, 64, 80, 100, 125, 160, 200,
+    // ISO 12232 third-stop series over its full range.
+    private static final int[] FULL = {10, 12, 16, 20, 25, 32, 40, 50, 64, 80, 100, 125, 160, 200,
             250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400,
             8000, 10000, 12800, 16000};
 
@@ -27,7 +28,7 @@ public final class LumiaExifIso {
 
     static int round(int iso, boolean windows) {
         if (iso <= 0) return iso;
-        int[] table = windows ? WINDOWS : STANDARD;
+        int[] table = windows ? FULL : STANDARD;
         int best = table[0];
         for (int s : table) if (Math.abs(s - iso) < Math.abs(best - iso)) best = s;
         return best;
