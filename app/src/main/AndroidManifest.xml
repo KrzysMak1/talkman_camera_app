@@ -35,9 +35,12 @@
         android:theme="@style/AppTheme"
         android:largeHeap="true"
         >
-        <activity android:name="net.sourceforge.opencamera.LumiaLivingViewerActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity android:name="net.sourceforge.opencamera.LumiaLivingViewerActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@style/LumiaWinViewer" />
         <activity android:name=".LumiaMediaReviewActivity" android:exported="false"
-            android:theme="@android:style/Theme.Material" />
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@style/LumiaWinViewer" />
         <activity android:name="net.sourceforge.opencamera.LumiaOptionsActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name="net.sourceforge.opencamera.lumiaui.WinSettingsActivity" android:exported="false" android:theme="@style/LumiaWinSettings" />
         <activity android:name="net.sourceforge.opencamera.lumiaui.VideoTrimActivity"

@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!--
         Base application theme, dependent on API level. This theme is replaced
@@ -21,6 +21,9 @@
         <item name="android:windowActionBar">false</item>
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowContentOverlay">@null</item>
+        <!-- Android 12 splash screen: the launcher icon on the same blue, like a Windows tile. -->
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/lumia_launcher_blue</item>
+        <item name="android:windowSplashScreenIconBackgroundColor" tools:targetApi="31">@color/lumia_launcher_blue</item>
     </style>
 
     <style name="DialogAnimation">

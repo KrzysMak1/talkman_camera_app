@@ -192,4 +192,8 @@
     <string name="lumia_about_project_source">Project source and credits</string>
     <string name="lumia_about_version_unavailable">Version unavailable</string>
     <string name="lumia_about_licence_unavailable">Licence text unavailable.</string>
+    <string name="lumia_settings_fastshot">Fast shot</string>
+    <string name="lumia_settings_fastshot_summary">Skip refocusing when AF and AE are stable and the flash is off</string>
+    <string name="lumia_settings_zsl">ZSL (Windows ARC)</string>
+    <string name="lumia_settings_zsl_summary">Standard · JPEG · 1× · no flash</string>
 </resources>

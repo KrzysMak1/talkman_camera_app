@@ -2,7 +2,6 @@
 package net.sourceforge.opencamera.lumiaui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.IntentSender;
@@ -20,7 +19,8 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Size;
 import android.view.MenuItem;
-import android.widget.Toast;
+import android.view.View;
+import android.window.OnBackInvokedDispatcher;
 
 import net.sourceforge.opencamera.LumiaControls;
 import net.sourceforge.opencamera.MainActivity;
@@ -49,6 +49,10 @@ public final class WinSettingsActivity extends Activity {
     private static final String UI = "lumia_ui";
     private static final String CAMERA = "camera", PHYSICAL = "physical", SIZES = "sizes";
     private static final String STABILIZATION = "stabilization";
+    private static final String ANTIBANDING = "antibanding";
+    private static final String ISSUES_URL = "https://github.com/KrzysMak1/talkman_camera_app/issues";
+    // SettingsMenuControl.xaml SlideInOut storyboards; the length is read from blok8.mp4 (about 6 frames).
+    private static final long SLIDE_MS = 250;
     private static final int SELECT_FOLDER = 70;
     private static final float LANDSCAPE_PANEL_WIDTH = 320f; // wp_ss_20261124_0051
 
@@ -58,6 +62,8 @@ public final class WinSettingsActivity extends Activity {
     private String physical;
     private List<String> pictureSizes;
     private WinSettingsView panel;
+    private boolean slideIn;
+    private boolean closing;
 
     public static void start(Activity activity) {
         Intent intent = new Intent(activity, WinSettingsActivity.class);
@@ -69,6 +75,8 @@ public final class WinSettingsActivity extends Activity {
             if (preview != null && preview.getCameraController() != null) {
                 intent.putExtra(CAMERA, preview.getCameraId());
                 intent.putExtra(STABILIZATION, preview.supportsVideoStabilization());
+                List<String> antibanding = preview.getSupportedAntiBanding();
+                if (antibanding != null) intent.putStringArrayListExtra(ANTIBANDING, new ArrayList<>(antibanding));
                 List<CameraController.Size> sizes = preview.getSupportedPictureSizes(false);
                 if (sizes != null) {
                     ArrayList<String> dimensions = new ArrayList<>();
@@ -78,6 +86,7 @@ public final class WinSettingsActivity extends Activity {
             }
         }
         activity.startActivity(intent);
+        activity.overridePendingTransition(0, 0); // the panel slides in by itself
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -95,7 +104,50 @@ public final class WinSettingsActivity extends Activity {
         }
         setTitle(R.string.win_NLNokiaCameraMenuSettingsLabelText);
         if (getActionBar() != null) getActionBar().setDisplayHomeAsUpEnabled(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::finish);
+        }
+        slideIn = state == null;
         render(state == null ? 0 : state.getInt("scroll"));
+    }
+
+    /** Slide the panel out first; the portrait panel leaves downwards, the landscape one to the right. */
+    @Override public void finish() {
+        if (closing) return;
+        if (panel == null || !panel.isAttachedToWindow()) {
+            super.finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
+        closing = true;
+        panel.dismissPopup();
+        boolean landscape = landscape();
+        panel.animate().cancel();
+        panel.animate().translationX(landscape ? panel.getWidth() : 0)
+                .translationY(landscape ? 0 : panel.getHeight())
+                .setInterpolator(WinSettingsModel::easeOut).setDuration(SLIDE_MS)
+                .withEndAction(() -> {
+                    super.finish();
+                    overridePendingTransition(0, 0);
+                });
+    }
+
+    private boolean landscape() {
+        return getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private void slideIn(boolean landscape) {
+        final View shown = panel;
+        shown.setVisibility(View.INVISIBLE);
+        shown.post(() -> {
+            shown.setTranslationX(landscape ? shown.getWidth() : 0);
+            shown.setTranslationY(landscape ? 0 : shown.getHeight());
+            shown.setVisibility(View.VISIBLE);
+            shown.animate().translationX(0).translationY(0)
+                    .setInterpolator(WinSettingsModel::easeOut).setDuration(SLIDE_MS);
+        });
     }
 
     @Override public boolean onOptionsItemSelected(MenuItem item) {
@@ -114,6 +166,7 @@ public final class WinSettingsActivity extends Activity {
 
     @Override protected void onStop() {
         panel.dismissPopup();
+        if (closing) super.finish(); // left while the panel was still sliding out
         super.onStop();
     }
 
@@ -122,13 +175,20 @@ public final class WinSettingsActivity extends Activity {
     }
 
     private void render(int scrollPosition) {
-        boolean landscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        boolean landscape = landscape();
         panel = new WinSettingsView(this);
         android.widget.FrameLayout host = new android.widget.FrameLayout(this);
         android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
                 landscape ? Math.round(Epx.px(this, LANDSCAPE_PANEL_WIDTH)) : android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.RIGHT);
         host.addView(panel, lp);
+        // SettingsMenuControl CloseButton: a tap beside the landscape panel closes the settings.
+        host.setOnClickListener(v -> finish());
+        panel.setClickable(true);
+        if (slideIn) {
+            slideIn = false;
+            slideIn(landscape);
+        }
         net.sourceforge.opencamera.LumiaSystemBars.pad(host);
         setContentView(host);
         panel.body(getText(R.string.win_NLNokiaCameraMenuLensesText), 20, 0, false, false);
@@ -177,6 +237,7 @@ public final class WinSettingsActivity extends Activity {
         panel.videoResolutionCombo(getString(R.string.win_NLNokiaCameraResolutionText), videoLabel(video),
                 videoLabels, videoChoices.indexOf(video),
                 index -> setVideo(videoChoices.get(index)));
+        flickerReduction();
         boolean stabilizes = prefs.getBoolean(PreferenceKeys.VideoStabilizationPreferenceKey,
                 Boolean.parseBoolean(value("video_stabilization")));
         panel.toggle(getString(R.string.win_NLNokiaCameraDigitalStabilisationText), null,
@@ -198,11 +259,11 @@ public final class WinSettingsActivity extends Activity {
                 first = false;
             }
         }
-        panel.toggle("Szybkie zdjęcie", "Pomiń ponowne ostrzenie przy stabilnym AF i AE bez lampy",
+        panel.toggle(getString(R.string.lumia_settings_fastshot), getString(R.string.lumia_settings_fastshot_summary),
                 WinSettingsView.CONTROL_GAP, prefs.getBoolean("lumia_fastshot", false),
                 on(), off(), (button, enabled) -> prefs.edit().putBoolean("lumia_fastshot", enabled).apply());
         String zsl = net.sourceforge.opencamera.LumiaWindowsArc.PREF_ZSL;
-        panel.toggle("ZSL (Windows ARC)", "Standard · JPEG · 1× · bez lampy",
+        panel.toggle(getString(R.string.lumia_settings_zsl), getString(R.string.lumia_settings_zsl_summary),
                 WinSettingsView.CONTROL_GAP, prefs.getBoolean(zsl, false),
                 on(), off(), (button, enabled) -> prefs.edit().putBoolean(zsl, enabled).apply());
         panel.toggle(getString(R.string.preference_strict_manual_focus_metadata),
@@ -238,7 +299,30 @@ public final class WinSettingsActivity extends Activity {
         panel.link(getString(R.string.lumia_about_licence), v -> showProjectLicence());
         panel.link(getString(R.string.lumia_about_project_source),
                 v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/KrzysMak1/talkman_camera_app"))));
-        panel.button(getString(R.string.win_WindowsCameraSendFeedbackButtonText), 34, 14, v -> {});
+        panel.button(getString(R.string.win_WindowsCameraSendFeedbackButtonText), 34, 14,
+                v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse(ISSUES_URL))));
+    }
+
+    /** SettingsControl.xaml PowerlineFrequencyCombo, between the video resolution and stabilisation.
+     *  The value is the app's antibanding preference, applied when the camera is opened again. */
+    private void flickerReduction() {
+        String selected = prefs.getString(PreferenceKeys.AntiBandingPreferenceKey,
+                CameraController.ANTIBANDING_DEFAULT);
+        List<String> choices = WinSettingsModel.antibandingChoices(
+                getIntent().getStringArrayListExtra(ANTIBANDING), selected);
+        if (choices.isEmpty()) return;
+        combo(R.string.win_NLNokiaCameraFlickerReductionText, WinSettingsView.CONTROL_GAP, selected, choices,
+                choice -> {
+                    switch (choice) {
+                        case "50hz": return getString(R.string.win_NLNokiaCameraPowerline50HzText);
+                        case "60hz": return getString(R.string.win_NLNokiaCameraPowerline60HzText);
+                        case "off": return getString(R.string.win_NLNokiaCameraHWKeyBehaviourLongPressSingleText);
+                        default: return getString(R.string.win_WindowsCameraPowerlineAutoText);
+                    }
+                }, choice -> {
+                    prefs.edit().putString(PreferenceKeys.AntiBandingPreferenceKey, choice).apply();
+                    reload();
+                });
     }
 
     private String installedVersion() {
@@ -258,8 +342,8 @@ public final class WinSettingsActivity extends Activity {
                 message(R.string.lumia_about_licence_unavailable);
                 return;
             }
-            new AlertDialog.Builder(this).setTitle(R.string.lumia_about_licence)
-                    .setMessage(scanner.next()).setPositiveButton(android.R.string.ok, null).show();
+            WinDialog.show(this, getText(R.string.lumia_about_licence), scanner.next(),
+                    getText(android.R.string.ok), null, null);
         } catch (IOException e) {
             message(R.string.lumia_about_licence_unavailable);
         }
@@ -437,10 +521,9 @@ public final class WinSettingsActivity extends Activity {
             panel.button(title, top, 0, v -> open(new Intent(Intent.ACTION_VIEW,
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI)));
         } else if ("reset".equals(id)) {
-            panel.button(title, top, 0, v -> new AlertDialog.Builder(this).setTitle(title)
-                    .setMessage(R.string.lumia_settings_confirm_reset)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.lumia_settings_reset, (d, w) -> reset()).show());
+            panel.button(title, top, 0, v -> WinDialog.show(this, title,
+                    getText(R.string.lumia_settings_confirm_reset), getText(R.string.lumia_settings_reset),
+                    this::reset, getText(R.string.win_NLNokiaCameraCaptureCropCancelButtonText)));
         } else if (options.length() == 1 && "device".equals(feature.optString("implementation"))) {
             panel.body(title, top, 0, false, false);
             panel.body(extraLabel(id, feature, selected), 0, 0, true, false);
@@ -560,6 +643,6 @@ public final class WinSettingsActivity extends Activity {
     }
 
     private void message(int id) {
-        Toast.makeText(this, id, Toast.LENGTH_SHORT).show();
+        WinNotice.show(this, getText(id));
     }
 }
