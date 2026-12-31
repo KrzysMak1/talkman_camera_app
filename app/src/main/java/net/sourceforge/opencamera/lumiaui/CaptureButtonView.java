@@ -6,7 +6,9 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.PathInterpolator;
 import android.view.animation.LinearInterpolator;
 import android.widget.Button;
 
@@ -22,6 +24,8 @@ public final class CaptureButtonView extends View {
     private ValueAnimator orientationAnimator;
     private float iconRotation;
     private boolean countdown;
+    private boolean shrunk;
+    private float touchX = Float.NaN, touchY;
 
     public CaptureButtonView(Context context) {
         super(context);
@@ -62,6 +66,36 @@ public final class CaptureButtonView extends View {
         super.drawableStateChanged();
         if (paint != null) {
             updateState();
+            press(isPressed() && isEnabled());
+        }
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            touchX = event.getX();
+            touchY = event.getY();
+        }
+        return super.onTouchEvent(event);
+    }
+
+    /** CaptureButton.xaml PointerDownThemeAnimation: shrink and tilt towards the finger. */
+    private void press(boolean down) {
+        if (shrunk == down) {
+            return;
+        }
+        shrunk = down;
+        // A press from a key has no touch point: shrink without tilt.
+        boolean tilt = down && !Float.isNaN(touchX);
+        float scale = down ? ViewfinderMotion.PRESS_SCALE : 1f;
+        animate().scaleX(scale).scaleY(scale)
+                .rotationY(tilt ? ViewfinderMotion.pressTilt(touchX, getWidth()) : 0f)
+                .rotationX(tilt ? -ViewfinderMotion.pressTilt(touchY, getHeight()) : 0f)
+                .setDuration(ViewfinderMotion.PRESS_MS)
+                .setInterpolator(new PathInterpolator(0.1f, 0.9f, 0.2f, 1f))
+                .start();
+        if (!down) {
+            touchX = Float.NaN;
         }
     }
 

@@ -25,6 +25,7 @@ final class ViewfinderInfoView extends FrameLayout {
     // wp_ss_20261124_0014, wp_ss_20261124_0018, wp_ss_20261124_0020, wp_ss_20261124_0058.
     private static final float INFO_BASELINE_BOTTOM = 104.0f;
     static final float TITLE_WRAP_WIDTH = 256f;
+    private static final float GUIDANCE_BASELINE_BOTTOM = 174.4f;
     private static final float PAUSED_BASELINE_GAP = 49.6f; // y=548 to y=610.
     private static final int PAUSED_COUNTER_COLOR = 0xA6FFFFFF; // 65% white, blok3 frames 304–325.
     private final TextView title;
@@ -35,6 +36,9 @@ final class ViewfinderInfoView extends FrameLayout {
     private AnimatorSet titleAnimation;
     private boolean counterWanted;
     private boolean counterShown;
+    private int readingRotation;
+    private final int[] screenLocation = new int[2];
+    private final android.util.DisplayMetrics display = new android.util.DisplayMetrics();
 
     ViewfinderInfoView(Context context) {
         super(context);
@@ -67,6 +71,52 @@ final class ViewfinderInfoView extends FrameLayout {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
 
+    /** Device turned (0, 90, -90 or 180 degrees): the activity stays portrait, the texts turn in place. */
+    void setReadingRotation(int degrees) {
+        if (readingRotation == degrees) {
+            return;
+        }
+        readingRotation = degrees;
+        placeSideways();
+        // blok10.mp4: the old and new positions cross-fade.
+        animate().cancel();
+        setAlpha(0f);
+        animate().alpha(1f).setDuration(FADE_MS).start();
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        placeSideways();
+    }
+
+    private void placeSideways() {
+        placeSideways(title, 0f);
+        placeSideways(counter, 0f);
+        placeSideways(paused, PAUSED_BASELINE_GAP);
+        placeSideways(guidance, GUIDANCE_BASELINE_BOTTOM - INFO_BASELINE_BOTTOM);
+    }
+
+    /** blok10.mp4: in landscape the counter sits at the left edge, centred on the display, rotated like the
+     *  icons. Titles share its slot; the paused label and guidance sit further towards the middle. */
+    private void placeSideways(TextView view, float inward) {
+        view.setRotation(readingRotation);
+        if (!ViewfinderMotion.sideways(readingRotation) || view.getWidth() == 0) {
+            view.setTranslationX(0f);
+            view.setTranslationY(0f);
+            return;
+        }
+        float epx = Epx.px(getContext(), 1f);
+        float x = epx * ViewfinderMotion.sidewaysCentre(readingRotation, view.getHeight() / epx,
+                view.getLineHeight() / epx, inward);
+        ((android.view.WindowManager) getContext().getSystemService(Context.WINDOW_SERVICE))
+                .getDefaultDisplay().getRealMetrics(display);
+        getLocationOnScreen(screenLocation);
+        float y = display.heightPixels / 2f - screenLocation[1];
+        view.setTranslationX(x - (view.getLeft() + view.getWidth() / 2f));
+        view.setTranslationY(y - (view.getTop() + view.getHeight() / 2f));
+    }
+
     private TextView addText(float size, WinFonts font) {
         TextView text = new TextView(getContext());
         text.setTextSize(TypedValue.COMPLEX_UNIT_PX, Epx.px(getContext(), size));
@@ -88,7 +138,7 @@ final class ViewfinderInfoView extends FrameLayout {
         place(title, baseline, top);
         place(counter, baseline, top);
         place(paused, baseline + PAUSED_BASELINE_GAP, top);
-        place(guidance, 174.4f, false); // blok12 frame 425 guidance baseline at y≈522.
+        place(guidance, GUIDANCE_BASELINE_BOTTOM, false); // blok12 frame 425 guidance baseline at y≈522.
     }
 
     private void place(TextView view, float baseline, boolean top) {
@@ -184,7 +234,11 @@ final class ViewfinderInfoView extends FrameLayout {
     }
 
     void showGuidance(int resource) {
-        guidance.setText(resource);
+        showGuidance(getContext().getText(resource));
+    }
+
+    void showGuidance(CharSequence text) {
+        guidance.setText(text);
         fade(guidance, true);
         removeCallbacks(hideGuidance);
         postDelayed(hideGuidance, FADE_MS + GUIDANCE_HOLD_MS);

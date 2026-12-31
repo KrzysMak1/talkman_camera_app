@@ -135,7 +135,9 @@ final class PanoramaPreviewView extends View {
         paint.setTextSize(PanoramaGuidanceState.GUIDANCE_EM);
         PanoramaGuidanceState.Panning panning = PanoramaGuidanceState.panning(
                 gyro.getRightwardAngularSpeed(), app.isWindowsPanoramaFrameRejected());
-        int panningText = panning == PanoramaGuidanceState.Panning.SLOWLY
+        int panningText = panning == PanoramaGuidanceState.Panning.SLOW_DOWN
+                ? R.string.win_WindowsCameraPanoramaSlowDowWindowsCameraPanoramaSlowDown
+                : panning == PanoramaGuidanceState.Panning.SLOWLY
                 ? R.string.win_WindowsCameraPanoramaSlowlyRotateRight
                 : R.string.win_WindowsCameraPanoramaContinueToRight;
         PanoramaGuidanceState.Tilt tilt = PanoramaGuidanceState.tilt(pitch, gyro.getTargetAngleTolerance());

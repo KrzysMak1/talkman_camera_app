@@ -19,6 +19,13 @@ final class WinPalette {
     // blok3 @13s: pause stroke at x=299, y=665..674, median RGB (4,0,3).
     // VideoPauseButton.xaml gives the uncompressed ink as solid black.
     static final int SELECTED_GLYPH = 0xFF000000;
+    // ViewfinderButton.xaml / ZoomButton.xaml: dark theme BaseLow (pressed face, disabled face and glyph).
+    static final int PRESSED_FACE = 0x33FFFFFF;
+    static final int DISABLED_FACE = 0x33FFFFFF;
+    static final int DISABLED_ZOOM_GLYPH = 0x33FFFFFF;
+    // Windows default Button, dark theme: BaseLow face, BaseMediumLow while pressed.
+    static final int BUTTON_FACE = 0x33FFFFFF;
+    static final int BUTTON_PRESSED_FACE = 0x66FFFFFF;
 
     private WinPalette() {}
 }
