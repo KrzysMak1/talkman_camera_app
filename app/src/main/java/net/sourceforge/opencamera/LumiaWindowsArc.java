@@ -232,8 +232,17 @@ public final class LumiaWindowsArc {
                     close(e.getValue());
                     return true;
                 });
-                jpegs.values().removeIf(k -> k < serial - 4);
-                burstJpegs.values().removeIf(k -> k < serial - 4);
+                // NOT 1:1 with Windows. Both tags can refer to one photo.
+                java.util.Set<Long> pruned = new java.util.HashSet<>();
+                java.util.function.Predicate<Long> stale = id -> {
+                    if (id >= serial - 4) return false;
+                    pruned.add(id);
+                    return true;
+                };
+                jpegs.values().removeIf(stale);
+                burstJpegs.values().removeIf(stale);
+                for (long id : pruned)
+                    Log.w(TAG, "ARC_FALLBACK capture=" + id + " reason=stale_jpeg_tag");
             }
             // drop stale packets of earlier captures
             for (Map.Entry<Long, Packet> e : packets.entrySet()) if (e.getKey() < serial - 4) close(e.getValue());
