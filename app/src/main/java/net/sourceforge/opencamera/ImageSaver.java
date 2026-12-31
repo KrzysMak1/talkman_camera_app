@@ -2163,15 +2163,24 @@ public class ImageSaver extends Thread {
 
     private static void replacePhoto(android.content.Context ctx, Uri uri, Request request,
                                      byte[] original, File file, byte[] snapshot) throws Exception {
-        if (LumiaWindowsArc.backgroundLimit()==0) return;
+        // NOT 1:1 with Windows. A second probe cannot revoke an admitted
+        // fast shot. process() still serializes renders and the daemon
+        // independently checks memory before using a persistent worker.
+        if (LumiaWindowsArc.backgroundLimit()<=0 && !LumiaWindowsArc.winFast2()) {
+            LumiaWindowsArc.mark("background_budget");
+            return;
+        }
         byte[] rendered=LumiaWindowsArc.process(ctx, original);
         if (rendered==original) return;
         File tmp=File.createTempFile(".arc-", ".jpg", file.getParentFile());
         try {
+            LumiaWindowsArc.mark("replacement_write");
             try (FileOutputStream stream=new FileOutputStream(tmp)) {
                 stream.write(LumiaExifIso.apply(rendered, LumiaWindowsArc.winExif()));
             }
+            LumiaWindowsArc.mark("replacement_exif");
             ExifHandler.updateExif(ctx, request, tmp, null);
+            LumiaWindowsArc.mark("replacement_sync");
             try (java.io.RandomAccessFile f=new java.io.RandomAccessFile(tmp,"rw")) {
                 f.getFD().sync();
             }
@@ -2183,11 +2192,9 @@ public class ImageSaver extends Thread {
                 source=null;
                 Log.w(TAG,"ARC source companion unavailable",e);
             }
-            if (!file.equals(publishedFile(ctx,uri)) || !java.util.Arrays.equals(snapshot,digest(file)))
-                throw new IOException("photo moved or edited");
-            android.system.Os.rename(tmp.getPath(),file.getPath());
-            // Never delete the file here when its MediaStore row is missing: a rename through FUSE may give
-            // the photo a new row, and a good photo would be lost. The viewer refuses delete while pending.
+            // Never delete the file when its MediaStore row is missing: a rename through FUSE may give the
+            // photo a new row, and a good photo would be lost. The viewer refuses delete while pending.
+            replaceIfUnchanged(file, publishedFile(ctx,uri), tmp, snapshot);
             LumiaWindowsArc.mark("file_arc");
             android.media.MediaScannerConnection.scanFile(ctx,new String[]{file.getPath()},
                     new String[]{"image/jpeg"},null);
@@ -2205,6 +2212,16 @@ public class ImageSaver extends Thread {
         }
     }
 
+    // NOT 1:1 with Windows. Never truncate the gallery file. A process
+    // death on either side of rename leaves a complete published JPEG.
+    private static void replaceIfUnchanged(File file, File published, File tmp, byte[] snapshot)
+            throws Exception {
+        LumiaWindowsArc.mark("replacement_check");
+        if (!file.equals(published) || !java.util.Arrays.equals(snapshot,digest(file)))
+            throw new IOException("photo moved or edited");
+        android.system.Os.rename(tmp.getPath(),file.getPath());
+    }
+
     private void arcJobFinished() {
         arcJobs.decrementAndGet();
         main_activity.runOnUiThread(() -> {
@@ -2215,10 +2232,10 @@ public class ImageSaver extends Thread {
     }
 
     private void finishPhoto(Uri uri, Request request, byte[] original, byte[] snapshot) {
-        final android.content.Context ctx=main_activity.getApplicationContext();
         boolean queued=false;
         try {
             if (uri==null || snapshot==null) return;
+            final android.content.Context ctx=main_activity.getApplicationContext();
             final File file=publishedFile(ctx,uri);
             LumiaWindowsArc.mark("background_start");
             net.sourceforge.opencamera.lumiaui.MediaFinishing.begin(uri.toString());
@@ -2265,7 +2282,10 @@ public class ImageSaver extends Thread {
         byte [] lumia_nar = LumiaRichNar.take(data); // Rich Capture archive of this photo (HDR path), saved after the photo
         // Lumia: original Windows ARC image of the same capture (background, falls back to this JPEG)
         Long lumia_living = LumiaLivingImage.take(data);
-        final boolean background = LumiaWindowsArc.backgroundEnabled() && LumiaWindowsArc.tagged(data)
+        // NOT 1:1 with Windows. The budget limits background concurrency only.
+        final boolean fastSave = LumiaWindowsArc.winFast2() && !request.is_front_facing
+                && request.process_type==Request.ProcessType.NORMAL;
+        final boolean eligible = LumiaWindowsArc.backgroundEnabled() && LumiaWindowsArc.tagged(data)
                 && !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive
                 && !LumiaLivingImage.wanted
                 && lumia_nar==null && lumia_living==null && bitmap==null && !request.image_capture_intent
@@ -2274,13 +2294,27 @@ public class ImageSaver extends Thread {
                 && request.remove_device_exif==Request.RemoveDeviceExif.OFF
                 && !"preference_stamp_yes".equals(request.preference_stamp) && request.preference_textstamp.isEmpty()
                 && MainActivity.useScopedStorage() && !main_activity.getStorageUtils().isUsingSAF()
-                && main_activity.getApplicationInterface().getRawPref()==net.sourceforge.opencamera.preview.ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY
-                && claimSlot(LumiaWindowsArc.backgroundLimit());
+                && main_activity.getApplicationInterface().getRawPref()==net.sourceforge.opencamera.preview.ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY;
+        LumiaWindowsArc.mark("save_begin");
+        final int limit = eligible ? LumiaWindowsArc.backgroundLimit() : 0;
+        final boolean background = eligible && claimSlot(limit);
         final byte[] pendingArc = background ? data : null;
+        final byte[] nativeJpeg = data;
         Uri published = null;
         byte[] pendingDigest=null;
+        boolean handedOff = false;
         try {
-        data = background ? data.clone() : LumiaWindowsArc.process(main_activity, data);
+        if (fastSave && eligible && limit <= 0)
+            LumiaWindowsArc.mark(limit < 0 ? "sync_query_failed" : "sync_budget");
+        try {
+            data = background ? data.clone() : LumiaWindowsArc.process(main_activity, data);
+        } catch (OutOfMemoryError e) {
+            if (!fastSave) throw e;
+            LumiaWindowsArc.discard(data);
+            LumiaWindowsArc.mark("native_oom");
+            Log.w(TAG, "ARC allocation failed, keeping native JPEG", e);
+        }
+        final boolean processedArc = !background && data != nativeJpeg;
         // Lumia: EXIF ISO rounded to the standard 1/3-stop value like Windows (in place, before the Living Image package)
         data = LumiaExifIso.apply(data, LumiaWindowsArc.winExif());
         // Lumia Living Image: the second before the shutter, packaged like the Windows Lumia Camera
@@ -2417,7 +2451,9 @@ public class ImageSaver extends Thread {
                 // postProcessBitmap()) but this is a programming error that we shouldn't catch.
                 // Catching too broadly could mean we miss genuine problems that should be fixed.
                 try {
+                    LumiaWindowsArc.mark("insert_begin");
                     saveUri = main_activity.getContentResolver().insert(folder, contentValues);
+                    LumiaWindowsArc.mark("insert_end");
                 }
                 catch(IllegalArgumentException e) {
                     // can happen for mediastore method if invalid ContentResolver.insert() call
@@ -2464,7 +2500,9 @@ public class ImageSaver extends Thread {
                         }
                     }
                     else {
+                        LumiaWindowsArc.mark("file_write_begin");
                         outputStream.write(data);
+                        LumiaWindowsArc.mark("file_write_end");
                     }
                 }
                 finally {
@@ -2519,7 +2557,9 @@ public class ImageSaver extends Thread {
                         }
                     }
                     else {
+                        LumiaWindowsArc.mark("file_exif_begin");
                         ExifHandler.updateExif(main_activity, request, picFile, saveUri);
+                        LumiaWindowsArc.mark("file_exif_end");
                         if( MyDebug.LOG ) {
                             Log.d(TAG, "Save single image performance: time after updateExif: " + (System.currentTimeMillis() - time_s));
                         }
@@ -2577,13 +2617,24 @@ public class ImageSaver extends Thread {
                             if (background) {
                                 // Snapshot the exact, EXIF-complete native bytes before other apps can edit them.
                                 try {
+                                    LumiaWindowsArc.mark("snapshot_begin");
                                     pendingDigest=digest(main_activity.getContentResolver().openInputStream(saveUri));
+                                    LumiaWindowsArc.mark("snapshot_end");
                                 } catch (Exception | OutOfMemoryError e) {
                                     Log.w(TAG,"ARC unavailable, publishing native image",e);
                                 }
                             }
                             contentValues.put(MediaStore.Images.Media.IS_PENDING, 0);
+                            if (fastSave) success = false;
+                            LumiaWindowsArc.mark("publish_begin");
                             final int publishedRows = main_activity.getContentResolver().update(saveUri, contentValues, null, null);
+                            if (publishedRows == 1) {
+                                success = true;
+                                LumiaWindowsArc.mark("publish_end");
+                            }
+                            else if (fastSave) {
+                                throw new IOException("photo publication failed");
+                            }
                             // Diagnostic for this normal JPEG row update only. These gates do not
                             // establish stock capture: synchronous ARC, RAW or Living Image may accompany it.
                             // This is not durable storage, actual gallery visibility, or final ARC replacement.
@@ -2635,7 +2686,14 @@ public class ImageSaver extends Thread {
 
         if (success && (picFile!=null || saveUri!=null)) {
             LumiaWindowsArc.mark("file_ready");
+            if (!background && processedArc) LumiaWindowsArc.mark("file_arc");
             if (background && use_media_store) published=saveUri;
+            // Only a published, complete JPEG may be replaced. The thumbnail
+            // uses the clone and can run concurrently with the ARC job.
+            if (fastSave && background && published != null && pendingDigest != null) {
+                handedOff = true;
+                finishPhoto(published,request,pendingArc,pendingDigest);
+            }
         }
         if (success && (picFile != null || saveUri != null)
                 && applicationInterface.fastStillTiming() && !request.image_capture_intent) {
@@ -2719,7 +2777,7 @@ public class ImageSaver extends Thread {
             bitmap.recycle();
         }
 
-        System.gc();
+        if (!fastSave) System.gc();
 
         if (!background) main_activity.savingImage(false);
 
@@ -2728,7 +2786,7 @@ public class ImageSaver extends Thread {
         }
         return success;
         } finally {
-            if (background) finishPhoto(published,request,pendingArc,pendingDigest);
+            if (background && !handedOff) finishPhoto(published,request,pendingArc,pendingDigest);
         }
     }
 

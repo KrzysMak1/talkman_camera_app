@@ -56,6 +56,11 @@ public final class LumiaWindowsArc {
     public static boolean fastShot() { return (timingFlags & 2)!=0; }
     public static boolean cafWait() { return (timingFlags & 128)!=0; }
     public static boolean timing() { return (timingFlags & 1)!=0; }
+    // NOT 1:1 with Windows. v6 height bit 12, absent on older services.
+    public static boolean winFast2() {
+        int bits = stillFeatures;
+        return bits >= 0 && (bits & (1 << 20)) != 0;
+    }
     // v6 height bit 8: persist.vendor.camera.talkman.re16.arcface=1, the service takes a face hint (B01).
     private static final int FEATURE_ARC_FACE = 1 << 16;
     private static volatile boolean arcFaceAvailable;
@@ -77,12 +82,32 @@ public final class LumiaWindowsArc {
             ExactPhoto exact = exactJpegs.remove(data);
             if (exact != null) { exact.identity.cancel(); close(exact.packet); lock.notifyAll(); }
             Long id=jpegs.remove(data);
-            if (id!=null) { close(packets.remove(id)); close(noFlash.remove(id)); }
+            if (id!=null) discardRaw(id);
         }
     }
+    // NOT 1:1 with Windows. renderOne has already removed the JPEG tag
+    // when its RAW wait ends. Retire that serial under lock as well.
+    private static void discardRaw(long id) {
+        if (winFast2()) discarded.add(id);
+        close(packets.remove(id));
+        close(noFlash.remove(id));
+    }
+
+    // NOT 1:1 with Windows. A RAW copy can finish after the saver gives up.
+    // Called under lock, in the same five-capture window as packets.
+    private static void publishRaw(Map<Long, Packet> target, long id, Packet p) {
+        if (winFast2() && (id < serial - 4 || discarded.contains(id))) close(p);
+        else close(target.put(id, p));
+        lock.notifyAll();
+    }
+
     static int backgroundLimit() {
         if (!backgroundEnabled()) return 0;
-        int bits=queryWindowsFeatures();
+        int bits=queryWindowsFeatures(winFast2() ? -1 : 0);
+        if (bits < 0) {
+            Log.w(TAG, "ARC background budget query failed");
+            return -1;
+        }
         return (bits >>> 12) & 3;
     }
     private static FileDescriptor rawFile(String name) throws Exception {
@@ -95,6 +120,7 @@ public final class LumiaWindowsArc {
     private static int sequence;
     private static final Map<byte[], Long> jpegs = Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<Long, Packet> packets = new HashMap<>();
+    private static final java.util.Set<Long> discarded = new java.util.HashSet<>();
     private static final Map<Long, java.util.List<Packet>> bursts = new HashMap<>();
     private static final Map<byte[], Long> burstJpegs = Collections.synchronizedMap(new IdentityHashMap<>());
 
@@ -196,19 +222,67 @@ public final class LumiaWindowsArc {
         return prefs.getBoolean(PREF, true);
     }
 
-    public static void captureStarted() {
+    public static Capture captureStarted() {
         synchronized (lock) {
             serial++;
+            if (winFast2()) {
+                discarded.removeIf(k -> k < serial - 4);
+                noFlash.entrySet().removeIf(e -> {
+                    if (e.getKey() >= serial - 4) return false;
+                    close(e.getValue());
+                    return true;
+                });
+                jpegs.values().removeIf(k -> k < serial - 4);
+                burstJpegs.values().removeIf(k -> k < serial - 4);
+            }
             // drop stale packets of earlier captures
             for (Map.Entry<Long, Packet> e : packets.entrySet()) if (e.getKey() < serial - 4) close(e.getValue());
             packets.keySet().removeIf(k -> k < serial - 4);
             for (Map.Entry<Long, java.util.List<Packet>> e : bursts.entrySet()) if (e.getKey() < serial - 4) for (Packet q : e.getValue()) close(q);
             bursts.keySet().removeIf(k -> k < serial - 4);
+            return winFast2() ? new Capture(serial) : null;
         }
     }
 
+    // NOT 1:1 with Windows. A delayed JPEG or RAW callback still belongs
+    // to the PictureCallback that started it, even after a camera switch.
+    public static final class Capture {
+        final long id;
+        final boolean hdr = autoHdrCapture;
+        final BracketFrame[] night = lowLightFrames;
+        private Capture(long id) { this.id = id; }
+    }
+    private static final ThreadLocal<Capture> activeCapture = new ThreadLocal<>();
+
+    public static boolean forCapture(Capture capture, java.util.function.BooleanSupplier callback) {
+        if (capture == null) return callback.getAsBoolean();
+        Capture previous = activeCapture.get();
+        activeCapture.set(capture);
+        try {
+            return callback.getAsBoolean();
+        } finally {
+            if (previous == null) activeCapture.remove();
+            else activeCapture.set(previous);
+        }
+    }
+
+    private static long packetId() {
+        Capture capture = activeCapture.get();
+        return capture == null ? serial : capture.id;
+    }
+
+    static BracketFrame[] nightPlan() {
+        Capture capture = activeCapture.get();
+        return capture == null ? lowLightFrames : capture.night;
+    }
+
+    static boolean autoHdr() {
+        Capture capture = activeCapture.get();
+        return capture == null ? autoHdrCapture : capture.hdr;
+    }
+
     public static void tagJpeg(byte[] data) {
-        synchronized (lock) { jpegs.put(data, serial); }
+        synchronized (lock) { jpegs.put(data, packetId()); }
     }
 
     /** Copies the RAW16 plane of this capture into a memfd packet (56-byte header
@@ -216,26 +290,24 @@ public final class LumiaWindowsArc {
      *  image is closed. */
     public static void offerRaw(Image image, CaptureResult result, String cameraId) {
         long s;
-        synchronized (lock) { s = serial; }
+        synchronized (lock) { s = packetId(); }
         Long timestamp = result == null ? null : result.get(CaptureResult.SENSOR_TIMESTAMP);
         // Opt-in (re16 rear-still): reject a RAW whose result belongs to another frame.
         // With the property off the previous behaviour is kept.
-        if (strictRawMatch
+        if ((strictRawMatch || winFast2())
                 && (timestamp == null || timestamp <= 0 || timestamp != image.getTimestamp())) {
             Log.w(TAG, "ARC_RAW_UNMATCHED capture=" + s + " image_ns=" + image.getTimestamp()
                     + " result_ns=" + timestamp);
             Packet rejected = new Packet();
             rejected.failed = true;
             synchronized (lock) {
-                close(packets.put(s, rejected));
-                lock.notifyAll();
+                publishRaw(packets, s, rejected);
             }
             return;
         }
         Packet p = makePacket(image, result, cameraId, s);
         synchronized (lock) {
-            close(packets.put(s, p));
-            lock.notifyAll();
+            publishRaw(packets, s, p);
         }
     }
 
@@ -244,7 +316,7 @@ public final class LumiaWindowsArc {
         Long ns = result.get(CaptureResult.SENSOR_TIMESTAMP);
         if (ns == null || ns <= 0 || ns != image.getTimestamp() || frame <= 0) return false;
         long s;
-        synchronized (lock) { s = serial; }
+        synchronized (lock) { s = packetId(); }
         Packet p = makePacket(image, result, cameraId, s);
         if (p.failed || p.flashFired || p.zoom != 1f || p.exposureNs <= 0 || p.sensitivity <= 0) {
             close(p);
@@ -260,8 +332,7 @@ public final class LumiaWindowsArc {
         p.zslEv = result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION);
         p.captureWb = result.get(CaptureResult.CONTROL_AWB_MODE);
         synchronized (lock) {
-            close(packets.put(s, p));
-            lock.notifyAll();
+            publishRaw(packets, s, p);
         }
         Log.i(TAG, "RE16_ZSL_APP frame=" + frame + " raw_ns=" + ns + " delta_ns=" + (ns-trigger)
                 + " et_ns=" + p.exposureNs + " iso=" + p.sensitivity + " reason=queued");
@@ -271,7 +342,7 @@ public final class LumiaWindowsArc {
     /** RAW frames of a bracketed capture (order as captured: dark, base, light). */
     public static void offerRawBurst(java.util.List<Image> images, java.util.List<CaptureResult> results, String cameraId) {
         long s;
-        synchronized (lock) { s = serial; }
+        synchronized (lock) { s = packetId(); }
         java.util.List<Packet> list = new java.util.ArrayList<>();
         boolean valid = images.size() == 3 && results.size() == 3;
         long previousTimestamp = 0;
@@ -289,8 +360,19 @@ public final class LumiaWindowsArc {
             Log.w(TAG, "HDR_FALLBACK capture=" + s + " invalid RAW bracket identity");
         }
         synchronized (lock) {
-            bursts.put(s, list);
+            putBurst(s, list);
             lock.notifyAll();
+        }
+    }
+
+    // Caller holds lock. NOT 1:1 with Windows. A duplicate callback must
+    // not orphan the previous bracket's memfds or mix HDR and LLF frames.
+    private static void putBurst(long id, java.util.List<Packet> frames) {
+        java.util.List<Packet> old = bursts.put(id, frames);
+        if (winFast2() && old != null) {
+            for (Packet p : old) close(p);
+            for (Packet p : frames) close(p);
+            bursts.put(id, Collections.emptyList());
         }
     }
 
@@ -339,6 +421,7 @@ public final class LumiaWindowsArc {
                     .putInt(camera == 0 ? 2 : 1).putInt((int) Math.max(1, (exposure + 500) / 1000)).putInt(isoWithEv(iso, result))
                     .putInt(plane_bytes).putLong(ts).putInt(0).putInt(ispGainQ8); // LLF mode transports the extra gain
             writeFully(p.fd, hd.array(), 0);
+            mark("transfer_begin");
             ByteBuffer src = plane.getBuffer();
             int stride = plane.getRowStride();
             { // diagnostic: centre RAW signal vs reported exposure (detects frames whose exposure did not latch)
@@ -350,7 +433,10 @@ public final class LumiaWindowsArc {
                 Log.i(TAG, "ARC_RAW_SIGNAL camera=" + camera + " exposure_ns=" + exposure + " iso=" + iso + " mean=" + String.format(java.util.Locale.US, "%.1f", mean)
                         + " per_exposure=" + String.format(java.util.Locale.US, "%.4g", mean / ((double) exposure * iso / 1e9)));
             }
-            if (stride == rowBytes) {
+            if (winFast2()) {
+                if (stride < rowBytes) throw new java.io.IOException("short RAW stride");
+                writePlane(p.fd, src, stride, rowBytes, h);
+            } else if (stride == rowBytes) {
                 src.position(0).limit(plane_bytes);
                 long off = 56;
                 while (src.hasRemaining()) off += Os.pwrite(p.fd, src, off);
@@ -362,6 +448,7 @@ public final class LumiaWindowsArc {
                     writeFully(p.fd, row, 56L + (long) y * rowBytes);
                 }
             }
+            mark("transfer_end");
             Integer flash = result.get(CaptureResult.FLASH_STATE);
             p.flashFired = flash != null && flash == CaptureResult.FLASH_STATE_FIRED;
             // Do not infer OFF from a missing state or from "not FIRED".
@@ -413,6 +500,10 @@ public final class LumiaWindowsArc {
             Log.w(TAG, "ARC_RAW_UNAVAILABLE capture=" + s + " " + e);
             close(p);
             p.failed = true;
+        } catch (OutOfMemoryError e) {
+            if (!winFast2()) throw e;
+            close(p);
+            p.failed = true;
         }
         return p;
     }
@@ -433,10 +524,8 @@ public final class LumiaWindowsArc {
         Packet p = makePacket(image, result, cameraId, s);
         synchronized (lock) {
             p.requireFired = requireFired;
-            Packet old = noFlash.put(s, p);
-            if (old != null) close(old);
+            publishRaw(noFlash, s, p);
             noFlash.keySet().removeIf(k -> { if (k < serial - 4) { close(noFlash.get(k)); return true; } return false; });
-            lock.notifyAll();
         }
         Log.i(TAG, "FNF_NOFLASH_QUEUED capture=" + s + " ok=" + !p.failed);
         return s;
@@ -562,6 +651,10 @@ public final class LumiaWindowsArc {
     }
 
     private static int queryWindowsFeatures() {
+        return queryWindowsFeatures(0);
+    }
+
+    private static int queryWindowsFeatures(int failure) {
         try (LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET)) {
             connect(socket);
             socket.setSoTimeout(250);
@@ -571,17 +664,17 @@ public final class LumiaWindowsArc {
             q.putInt(0x43524154).putInt(6).putInt(0).putInt(0).putInt(seq);
             socket.getOutputStream().write(q.array());
             byte[] reply = new byte[32];
-            if (socket.getInputStream().read(reply) != 32) return 0;
+            if (socket.getInputStream().read(reply) != 32) return failure;
             ByteBuffer r = ByteBuffer.wrap(reply).order(ByteOrder.LITTLE_ENDIAN);
             if (r.getInt(0) != 0x43524154 || r.getInt(4) != 6 || r.getInt(8) != seq
-                    || r.getInt(12) != 0) return 0;
-            stillFeatures = (r.getInt(24) & 0xc00) << 8;
+                    || r.getInt(12) != 0) return failure;
+            stillFeatures = (r.getInt(24) & 0x1c00) << 8;
             // Width was reserved in v6. Legacy daemons return zero there.
             return (r.getInt(16) == 1 ? 1 : 0) | ((r.getInt(20) & ARC_V6_WIDTH_MASK) << 1)
                     | ((r.getInt(24) & 255) << 8)
                     | ((r.getInt(24) & 0xf00) << 8);
         } catch (Exception e) {
-            return 0;
+            return failure;
         }
     }
 
@@ -771,7 +864,7 @@ public final class LumiaWindowsArc {
     public static volatile boolean hdrActive;
 
     public static void tagBurst(java.util.List<byte[]> jpegs) {
-        synchronized (lock) { if (!jpegs.isEmpty()) burstJpegs.put(jpegs.get(0), serial); }
+        synchronized (lock) { if (!jpegs.isEmpty()) burstJpegs.put(jpegs.get(0), packetId()); }
     }
 
     /** Original Windows MultiFrame_HDR on the RAW bracket of this capture; returns
@@ -781,22 +874,26 @@ public final class LumiaWindowsArc {
         Long s = burstJpegs.remove(jpegs.get(0));
         if (s == null) return null;
         long start = System.currentTimeMillis();
+        long deadline = waitDeadline(8000);
         java.util.List<Packet> list;
         synchronized (lock) {
             list = bursts.get(s);
-            while (list == null && System.currentTimeMillis() - start < 8000) {
+            while (list == null && waiting(deadline, start, 8000)) {
                 try { lock.wait(200); } catch (InterruptedException e) { return null; }
                 list = bursts.get(s);
             }
             bursts.remove(s);
         }
-        if (list == null || list.size() != 3) { Log.w(TAG, "HDR_FALLBACK capture=" + s + " no RAW bracket"); return null; }
+        if (list == null || list.size() != 3) {
+            if (winFast2() && list != null) for (Packet p : list) close(p);
+            Log.w(TAG, "HDR_FALLBACK capture=" + s + " no RAW bracket"); return null;
+        }
         for (Packet p : list) if (p.failed || p.fd == null) { for (Packet q : list) close(q); Log.w(TAG, "HDR_FALLBACK capture=" + s + " RAW failed"); return null; }
         // service frame order: reference (base), darker, lighter
         Packet[] ordered = {list.get(1), list.get(0), list.get(2)};
         byte[] base = jpegs.get(1);
         try {
-            byte[] r = runMulti(context, base, ordered, 3, "HDR", s, start);
+            byte[] r = runBracket(context, base, ordered, 3, "HDR", s, start);
             return r;
         } finally {
             for (Packet q : list) close(q);
@@ -806,10 +903,18 @@ public final class LumiaWindowsArc {
     public static void offerLowLightBurst(java.util.List<RawImage> images,
                                           BracketFrame[] plan) {
         long capture;
-        synchronized (lock) { capture = serial; }
+        synchronized (lock) { capture = packetId(); }
         java.util.List<Packet> packets = new java.util.ArrayList<>(2);
         long previousTimestamp = 0;
         for (int i = 0; i < 2; i++) {
+            if (winFast2() && (images.size() != 2 || plan == null || plan.length != 2
+                    || plan[i] == null || images.get(i) == null
+                    || images.get(i).cameraId == null
+                    || !images.get(i).cameraId.equals(images.get(0).cameraId))) {
+                for (Packet packet : packets) close(packet);
+                packets.clear();
+                break;
+            }
             RawImage raw = images.get(i);
             long ts = raw.getImage().getTimestamp();
             Long metadataTs = raw.captureResult == null ? null : raw.captureResult.get(CaptureResult.SENSOR_TIMESTAMP);
@@ -822,11 +927,11 @@ public final class LumiaWindowsArc {
             previousTimestamp = ts;
         }
         synchronized (lock) {
-            if (serial != capture) {
+            if (serial != capture && (!winFast2() || capture < serial - 4)) {
                 for (Packet packet : packets) close(packet);
                 return;
             }
-            bursts.put(capture, packets);
+            putBurst(capture, packets);
             lock.notifyAll();
         }
     }
@@ -835,9 +940,10 @@ public final class LumiaWindowsArc {
         Long capture = burstJpegs.remove(jpegs.get(0));
         if (capture == null) return null;
         long start = System.currentTimeMillis();
+        long deadline = waitDeadline(8000);
         java.util.List<Packet> list;
         synchronized (lock) {
-            while ((list = bursts.remove(capture)) == null && System.currentTimeMillis() - start < 8000) {
+            while ((list = bursts.remove(capture)) == null && waiting(deadline, start, 8000)) {
                 try { lock.wait(200); }
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
             }
@@ -854,10 +960,19 @@ public final class LumiaWindowsArc {
                     return null;
                 }
             }
-            return runMulti(context, jpegs.get(0), list.toArray(new Packet[0]), 9, "LLF", capture, start);
+            return runBracket(context, jpegs.get(0), list.toArray(new Packet[0]), 9, "LLF", capture, start);
         } finally {
             for (Packet p : list) close(p);
         }
+    }
+
+    // NOT 1:1 with Windows. A previous single may still occupy the GPU
+    // after publishing its native JPEG. Bound peak render memory across modes.
+    private static byte[] runBracket(Context context, byte[] base, Packet[] frames,
+                                     int mode, String what, long s, long start) {
+        if (!winFast2()) return runMulti(context, base, frames, mode, what, s, start);
+        mark("bracket_queue");
+        synchronized (renderLock) { return runMulti(context, base, frames, mode, what, s, start); }
     }
 
     private static byte[] runMulti(Context context, byte[] baseJpeg, Packet[] frames, int mode, String what, long s, long start) {
@@ -878,7 +993,11 @@ public final class LumiaWindowsArc {
             out = Os.memfd_create("lumia-arc-nv12", 1);
             int outBytes = ref.width * ref.height * 3 / 2;
             boolean artistic = mode == 3 && artisticWanted();
+            mark("render_submit");
             int status = callFrames(frames, mode, out, artistic);
+            mark("render_return");
+            if (winFast2() && (mode == 3 || mode == 9))
+                for (Packet frame : frames) close(frame);
             if (status != 0) { Log.w(TAG, what + "_FALLBACK capture=" + s + " service status " + status); return null; }
             ExifInterface source = exifSource(baseJpeg, fast, s, what);
             // FnF contains an ambient reference and the flashed still at index 1.
@@ -953,6 +1072,7 @@ public final class LumiaWindowsArc {
         }
         // E8: hardware JPEG engine (talkman-hwjpeg via the service) when the service offers it; any problem
         // and the software encoder below runs exactly as before.
+        mark("encode_begin");
         byte[] encoded = hwJpegAvailable
                 ? hwJpegEncode(out, width, height, win, tw, th, offset, capture, render) : null;
         if (encoded == null) {
@@ -965,6 +1085,8 @@ public final class LumiaWindowsArc {
                     + " bytes=" + encoded.length + " window=" + win.width() + "x" + win.height());
         }
         long started = stageStart(fast);
+        mark("encode_end");
+        mark("exif_begin");
         long exposureNs = singleRaw != null ? singleRaw.exposureNs : 0;
         int sensitivity = singleRaw != null ? singleRaw.sensitivity : 0;
         if (winExif()) sensitivity = LumiaExifIso.round(sensitivity, true);
@@ -974,6 +1096,7 @@ public final class LumiaWindowsArc {
                 byte[] result = LumiaArcJpeg.writeExif(source, encoded, rotation, flash,
                         exposureNs, sensitivity);
                 stage(started, capture, render, "exif_memory");
+                mark("exif_end");
                 return result;
             } catch (Exception e) {
                 Log.w(TAG, "ARC_APP_EXIF_FALLBACK capture=" + capture + " render=" + render, e);
@@ -981,6 +1104,7 @@ public final class LumiaWindowsArc {
         }
         byte[] result = copyExif(context, baseJpeg, encoded, rotation, flash, exposureNs, sensitivity, singleRaw);
         stage(started, capture, render, "exif_file");
+        mark("exif_end");
         return result;
     }
 
@@ -1178,7 +1302,10 @@ public final class LumiaWindowsArc {
     }
 
     private static ExifInterface exifSource(byte[] base, String fast, long capture, String render) {
-        if (!"2".equals(fast) && !"verify2".equals(fast)) return null;
+        // NOT 1:1 with Windows. Reuse the in-memory EXIF serializer only.
+        // Keep all crop, chroma and JPEG decisions on their original paths.
+        if (!"2".equals(fast) && !"verify2".equals(fast)
+                && !(winFast2() && "ARC".equals(render))) return null;
         long started = stageStart(fast);
         try {
             return new ExifInterface(new ByteArrayInputStream(base));
@@ -1209,6 +1336,45 @@ public final class LumiaWindowsArc {
         } catch (Throwable e) { return false; }
     }
 
+    // NOT 1:1 with Windows. Keep Image buffer state intact. Skip padding
+    // without copying every row through a separate Java byte array.
+    private static void writePlane(FileDescriptor fd, ByteBuffer src, int stride,
+                                   int rowBytes, int rows) throws Exception {
+        ByteBuffer view = src.duplicate();
+        if ((long)(rows - 1) * stride + rowBytes > view.limit())
+            throw new java.io.IOException("short RAW plane");
+        if (stride == rowBytes) { rowBytes *= rows; rows = 1; }
+        long offset = 56;
+        for (int y = 0; y < rows; y++) {
+            view.limit(y * stride + rowBytes).position(y * stride);
+            while (view.hasRemaining()) {
+                int n = Os.pwrite(fd, view, offset);
+                if (n <= 0) throw new java.io.IOException("short RAW write");
+                offset += n;
+            }
+        }
+    }
+
+    // Both files are private to this operation. Restore output position
+    // even on a partial send so the old positional copy can restart at 56.
+    private static boolean copyRows(FileDescriptor out, FileDescriptor in, long from,
+                                    long bytes) throws Exception {
+        android.system.Int64Ref offset = new android.system.Int64Ref(from);
+        try {
+            Os.lseek(out, 56, android.system.OsConstants.SEEK_SET);
+            while (bytes > 0) {
+                long n = Os.sendfile(out, in, offset, bytes);
+                if (n <= 0) return false;
+                bytes -= n;
+            }
+            return true;
+        } catch (android.system.ErrnoException unsupported) {
+            return false;
+        } finally {
+            Os.lseek(out, 0, android.system.OsConstants.SEEK_SET);
+        }
+    }
+
     /** Copy of a RAW packet with only rows [top, top+rows): the 16:9 still window that Windows ARC gets. */
     private static Packet cropPacket(Packet p, int top, int rows) throws Exception {
         int rowBytes = p.width * 2;
@@ -1223,12 +1389,19 @@ public final class LumiaWindowsArc {
             c.bytes = 56 + rowBytes * rows;
             Os.ftruncate(c.fd, c.bytes);
             writeFully(c.fd, hd, 0);
-            byte[] buf = new byte[rowBytes * 64];
-            for (int y = 0; y < rows; y += 64) {
+            boolean copied = winFast2() && copyRows(c.fd, p.fd, 56L + (long)top * rowBytes,
+                    (long)rows * rowBytes);
+            byte[] buf = copied ? null : new byte[rowBytes * 64];
+            for (int y = 0; !copied && y < rows; y += 64) {
                 int n = Math.min(64, rows - y) * rowBytes, done = 0;
                 long from = 56L + (long) (top + y) * rowBytes;
                 while (done < n) { int r = Os.pread(p.fd, buf, done, n - done, from + done); if (r <= 0) throw new IllegalStateException("short RAW"); done += r; }
-                int w = 0; while (w < n) w += Os.pwrite(c.fd, buf, w, n - w, 56L + (long) y * rowBytes + w);
+                int w = 0;
+                while (w < n) {
+                    int r = Os.pwrite(c.fd, buf, w, n - w, 56L + (long)y * rowBytes + w);
+                    if (r <= 0 && winFast2()) throw new java.io.IOException("short RAW crop");
+                    w += r;
+                }
             }
             c.camera = p.camera; c.width = p.width; c.height = rows; c.orientation = p.orientation; c.zoom = p.zoom; c.flashFired = p.flashFired;
             c.rawNs = p.rawNs; c.face = LumiaFaceHint.crop(p.face, p.height, top, rows);
@@ -1585,7 +1758,19 @@ public final class LumiaWindowsArc {
     /** Called by the background saver for each JPEG; returns the Windows-processed
      *  JPEG or the original. Never runs on the UI thread. */
     private static final Object renderLock = new Object();
+    // NOT 1:1 with Windows. A wall clock adjustment must not extend
+    // an outstanding RAW, night or HDR wait. Snapshot the clock choice.
+    private static long waitDeadline(int timeout) {
+        return winFast2() ? SystemClock.elapsedRealtime() + timeout : 0;
+    }
+
+    private static boolean waiting(long deadline, long start, int timeout) {
+        return deadline == 0 ? System.currentTimeMillis() - start < timeout
+                : SystemClock.elapsedRealtime() < deadline;
+    }
+
     public static byte[] process(Context context, byte[] jpeg) {
+        mark("render_queue");
         synchronized (renderLock) { return renderOne(context,jpeg); }
     }
     private static byte[] renderOne(Context context, byte[] jpeg) {
@@ -1595,11 +1780,13 @@ public final class LumiaWindowsArc {
         if (s == null) return jpeg;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             if (exact != null) discard(jpeg);
+            else if (winFast2()) synchronized (lock) { discardRaw(s); }
             Log.w(TAG, "ARC_SKIPPED ui thread"); return jpeg;
         }
         long start = System.currentTimeMillis();
         Packet p;
         Packet nf = null;
+        mark("raw_wait_begin");
         synchronized (lock) {
             if (exact != null) {
                 final long exactStart = android.os.SystemClock.elapsedRealtime();
@@ -1618,13 +1805,19 @@ public final class LumiaWindowsArc {
                 nf = null; // No managed still may claim a legacy FnF packet.
             } else {
                 p = packets.get(s);
-                while (p == null && System.currentTimeMillis() - start < 5000) {
-                    try { lock.wait(200); } catch (InterruptedException e) { return jpeg; }
+                long deadline = waitDeadline(5000);
+                while (p == null && waiting(deadline, start, 5000)) {
+                    try { lock.wait(200); } catch (InterruptedException e) {
+                        if (winFast2()) discardRaw(s);
+                        return jpeg;
+                    }
                     p = packets.get(s);
                 }
-                packets.remove(s);
+                if (p == null && winFast2()) discardRaw(s);
+                else packets.remove(s);
             }
         }
+        mark("raw_wait_end");
         if (exact == null) synchronized (lock) { nf = noFlash.remove(s); }
         if (p == null || p.failed || p.fd == null) { close(nf); Log.w(TAG, "ARC_FALLBACK capture=" + s + " no RAW"); return jpeg; }
         if (nf != null) {
@@ -1665,16 +1858,31 @@ public final class LumiaWindowsArc {
             Packet src = p;
             boolean windowIn = p.zslFrame == 0 && flag("persist.debug.lumia.arc_window") && p.camera == 0 && p.height == 3744
                     && win.left == 0 && win.top == 368 && win.width() == 5344 && win.height() == 3008;
-            if (windowIn) { cropped = cropPacket(p, 368, 3008); src = cropped; win = new Rect(0, 0, 5344, 3008); }
+            if (windowIn) {
+                mark("crop_begin");
+                cropped = cropPacket(p, 368, 3008);
+                src = cropped;
+                win = new Rect(0, 0, 5344, 3008);
+                mark("crop_end");
+            }
             boolean arcZoom = p.zslFrame == 0 && flag("persist.debug.lumia.arc_zoom")
                     && LumiaArcDetail.resize(windowIn, p.zoom, jw, jh);
             out = Os.memfd_create("lumia-arc-nv12", 1);
+            mark("render_submit");
             int status = arcZoom ? callZoom(src, out, p.zoom, jw, jh) : call(src, out);
             if (arcZoom && status != 0) {
                 Log.w(TAG, "ARC_SCALER_RETRY capture=" + s + " service status " + status);
                 arcZoom = false;
                 retry = retryPacket(src);
                 status = call(retry, out);
+            }
+            mark("render_return");
+            // The service has its own descriptors. Only the packet's
+            // metadata is needed while allocating JPEG and EXIF buffers.
+            if (winFast2()) {
+                close(p);
+                close(cropped);
+                close(retry);
             }
             int ow = arcZoom ? jw : src.width, oh = arcZoom ? jh : src.height;
             win = arcZoom ? new Rect(0, 0, ow, oh) : zoomWindow(win, p.zoom);
@@ -1866,7 +2074,11 @@ public final class LumiaWindowsArc {
 
     private static void writeFully(FileDescriptor fd, byte[] b, long off) throws Exception {
         int done = 0;
-        while (done < b.length) done += Os.pwrite(fd, b, done, b.length - done, off + done);
+        while (done < b.length) {
+            int n = Os.pwrite(fd, b, done, b.length - done, off + done);
+            if (n <= 0 && winFast2()) throw new java.io.IOException("short ARC write");
+            done += n;
+        }
     }
 
     private static void close(Packet p) {

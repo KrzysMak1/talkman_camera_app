@@ -1334,6 +1334,9 @@ public class CameraController2 extends CameraController {
 
     // A single, recent result, never AF and AE from different frames.
     private volatile long fastFocusedNs;
+    // NOT 1:1 with Windows. Only accept focus from the live repeating
+    // request. A late callback from a prior preview can be <250 ms old.
+    private volatile CaptureRequest fastPreview;
     static boolean stableForStill(Integer af, Integer ae, Integer mode, Integer flash, Integer aeMode) {
         return af != null && ae != null && mode != null && flash != null && aeMode != null
                 && mode == CaptureResult.CONTROL_AF_MODE_CONTINUOUS_PICTURE
@@ -1369,6 +1372,15 @@ public class CameraController2 extends CameraController {
     }
 
     public boolean skipStableAf() {
+        if (LumiaWindowsArc.winFast2()) {
+            synchronized (background_camera_lock) {
+                return fastPreview != null && captureSession != null && stablePreview();
+            }
+        }
+        return stablePreview();
+    }
+
+    private boolean stablePreview() {
         long age = System.nanoTime()-fastFocusedNs;
         return age >= 0 && age <= 250000000L && fastFocusedNs != 0
                 && "talkman".equals(Build.DEVICE) && "0".equals(cameraIdS)
@@ -6568,6 +6580,11 @@ public class CameraController2 extends CameraController {
                 }
                 else {
                     captureSession.setRepeatingRequest(request, previewCaptureCallback, handler);
+                    if (LumiaWindowsArc.winFast2()) {
+                        fastPreview = request;
+                        fastFocusedNs = 0;
+                        fastAutoConvergedMs = -1;
+                    }
                 }
                 if( MyDebug.LOG )
                     Log.d(TAG, "setRepeatingRequest done");
@@ -6955,6 +6972,10 @@ public class CameraController2 extends CameraController {
                         clearCoherentPreviewExposure();
                         proMeter = null;
                         captureSession = session;
+                        if (LumiaWindowsArc.winFast2()) {
+                            fastPreview = null;
+                            fastFocusedNs = 0;
+                        }
                         extensionSession = eSession;
                         lumiaSession = target;
                         fastAutoConvergedMs = -1;
@@ -10327,6 +10348,9 @@ public class CameraController2 extends CameraController {
 
         @Override
         public void onCaptureStarted(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, long timestamp, long frameNumber) {
+            if (LumiaWindowsArc.timing() && (getRequestTagType(request) == RequestTagType.CAPTURE
+                    || getRequestTagType(request) == RequestTagType.CAPTURE_BURST_IN_PROGRESS))
+                LumiaWindowsArc.mark("capture_start");
             if( MyDebug.LOG ) {
                 if( getRequestTagType(request) == RequestTagType.CAPTURE ) {
                     Log.d(TAG, "onCaptureStarted: capture");
@@ -10449,7 +10473,7 @@ public class CameraController2 extends CameraController {
                     }
                 }
             }
-            process(request, result);
+            process(session, request, result);
             processCompleted(session, request, result, exact);
             // The refresh callback waits for an actual new-session ordinary preview result,
             // then returns to Preview's existing focus decision, not directly to capture().
@@ -10962,7 +10986,7 @@ public class CameraController2 extends CameraController {
 
         /** Processes either a partial or total result.
          */
-        private void process(CaptureRequest request, CaptureResult result) {
+        private void process(CameraCaptureSession session, CaptureRequest request, CaptureResult result) {
             /*if( MyDebug.LOG )
             Log.d(TAG, "process, state: " + state);*/
             if( result.getFrameNumber() < last_process_frame_number ) {
@@ -10977,11 +11001,17 @@ public class CameraController2 extends CameraController {
             last_process_frame_number = result.getFrameNumber();
             lumiaAfState = result.get(CaptureResult.CONTROL_AF_STATE);
             lumiaAfStateNs = System.nanoTime();
-            fastFocusedNs = stableForStill(result.get(CaptureResult.CONTROL_AF_STATE),
+            long focused = stableForStill(result.get(CaptureResult.CONTROL_AF_STATE),
                     result.get(CaptureResult.CONTROL_AE_STATE), result.get(CaptureResult.CONTROL_AF_MODE),
                     request.get(CaptureRequest.FLASH_MODE), request.get(CaptureRequest.CONTROL_AE_MODE))
                     && Integer.valueOf(CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW).equals(
                         request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) ? System.nanoTime() : 0;
+            if (LumiaWindowsArc.winFast2()) {
+                synchronized (background_camera_lock) {
+                    if (session == captureSession)
+                        fastFocusedNs = request == fastPreview ? focused : 0;
+                }
+            } else fastFocusedNs = focused;
 
             updateCachedAECaptureStatus(result);
 
@@ -11416,7 +11446,8 @@ public class CameraController2 extends CameraController {
             if (windowsFastStill) {
                 synchronized (background_camera_lock) {
                     if (session == captureSession) {
-                        boolean converged = !previewIsVideoMode && !lumiaViewfinderPaused
+                        boolean converged = (!LumiaWindowsArc.winFast2() || request == fastPreview)
+                                && !previewIsVideoMode && !lumiaViewfinderPaused
                                 && Integer.valueOf(CameraMetadata.CONTROL_CAPTURE_INTENT_PREVIEW)
                                     .equals(request.get(CaptureRequest.CONTROL_CAPTURE_INTENT))
                                 && Integer.valueOf(CameraMetadata.CONTROL_AE_MODE_ON_AUTO_FLASH)

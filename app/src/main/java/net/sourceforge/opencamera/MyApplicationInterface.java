@@ -3018,7 +3018,6 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             Log.d(TAG, "onCaptureStarted");
         n_capture_images = 0;
         n_capture_images_raw = 0;
-        LumiaWindowsArc.captureStarted();
         drawPreview.onCaptureStarted();
         if( !main_activity.lastContinuousFastBurst() ) {
             main_activity.playWindowsSound(WinSound.SHUTTER);
@@ -3548,7 +3547,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             Log.d(TAG, "saveImage");
 
         boolean image_capture_intent = isImageCaptureIntent();
-        if (!fastStillTiming()) System.gc();
+        if (!fastStillTiming() && !fastRearSave()) System.gc();
         Uri image_capture_intent_uri = null;
         if( image_capture_intent ) {
             if( MyDebug.LOG )
@@ -3647,7 +3646,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             Log.d(TAG, "sample_factor: " + sample_factor);
 
         boolean success;
-        PhotoMode photo_mode = LumiaWindowsArc.autoHdrCapture && images.size() == 3 && !main_activity.getPreview().isVideo() ? PhotoMode.HDR : getPhotoMode();
+        PhotoMode photo_mode = LumiaWindowsArc.autoHdr() && images.size() == 3 && !main_activity.getPreview().isVideo() ? PhotoMode.HDR : getPhotoMode();
         if( main_activity.getPreview().isVideo() ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "snapshot mode");
@@ -3765,7 +3764,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         }
         else {
             ImageSaver.Request.ProcessType processType;
-            if( LumiaWindowsArc.lowLightFrames != null && images.size() == 2 )
+            if( LumiaWindowsArc.nightPlan() != null && images.size() == 2 )
                 processType = ImageSaver.Request.ProcessType.WINDOWS_LLF;
             else if( photo_mode == PhotoMode.DRO || photo_mode == PhotoMode.HDR )
                 processType = ImageSaver.Request.ProcessType.HDR;
@@ -3864,6 +3863,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
         boolean success = saveImage(false, images, current_date, location);
         if (!success && exact != null) LumiaWindowsArc.abandonExactJpeg(data, exact);
+        if (!success && exact == null && arcEligible && LumiaWindowsArc.winFast2())
+            LumiaWindowsArc.discard(data);
 
         if( MyDebug.LOG )
             Log.d(TAG, "onPictureTaken complete, success: " + success);
@@ -3873,12 +3874,12 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public boolean onBurstPictureTaken(List<byte []> images, Date current_date, Location location) {
-        if (LumiaWindowsArc.lowLightFrames != null && images.size() == 2) {
+        if (LumiaWindowsArc.nightPlan() != null && images.size() == 2) {
             LumiaWindowsArc.tagBurst(images);
             if (LumiaLivingImage.wanted) LumiaLivingImage.tagJpeg(images.get(0));
             return saveImage(false, images, current_date, location);
         }
-        if( lumiaArcWantsRaw() && (getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdrCapture) && images.size() == 3 )
+        if( lumiaArcWantsRaw() && (getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdr()) && images.size() == 3 )
             LumiaWindowsArc.tagBurst(images);
         if( LumiaLivingImage.wanted && images.size() == 3 )
             LumiaLivingImage.tagJpeg(images.get(0));
@@ -3893,7 +3894,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             // must be in photo snapshot while recording video mode, only support standard photo mode
             photo_mode = PhotoMode.Standard;
         }
-        else if( LumiaWindowsArc.autoHdrCapture && images.size() == 3 )
+        else if( LumiaWindowsArc.autoHdr() && images.size() == 3 )
             photo_mode = PhotoMode.HDR; // Windows Rich Capture chose HDR for this still
         if( photo_mode == PhotoMode.HDR ) {
             if( MyDebug.LOG )
@@ -3916,6 +3917,14 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         return success;
     }
 
+    // NOT 1:1 with Windows. Avoid a forced GC on both callbacks, without
+    // changing windowsFastStill's separate capture and preview decisions.
+    private boolean fastRearSave() {
+        return LumiaWindowsArc.winFast2() && main_activity.getPreview().getCameraId() == 0
+                && !main_activity.getPreview().isVideo() && !isImageCaptureIntent()
+                && getPhotoMode() == PhotoMode.Standard;
+    }
+
     boolean fastStillTiming() {
         CameraController controller = main_activity.getPreview().getCameraController();
         return controller instanceof CameraController2
@@ -3933,7 +3942,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
     public boolean onRawPictureTaken(RawImage raw_image, Date current_date, LumiaPrimaryArcIdentity exact) {
         if( MyDebug.LOG )
             Log.d(TAG, "onRawPictureTaken");
-        if (!fastStillTiming()) System.gc();
+        if (!fastStillTiming() && !fastRearSave()) System.gc();
 
         n_capture_images_raw++;
         if( MyDebug.LOG )
@@ -3993,7 +4002,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             Log.d(TAG, "onRawBurstPictureTaken");
         System.gc();
 
-        LumiaWindowsArc.BracketFrame[] lowLight = LumiaWindowsArc.lowLightFrames;
+        LumiaWindowsArc.BracketFrame[] lowLight = LumiaWindowsArc.nightPlan();
         if (lowLight != null && raw_images.size() == 2) {
             LumiaWindowsArc.offerLowLightBurst(raw_images, lowLight);
             if (getRawPref() == RawPref.RAWPREF_JPEG_ONLY) {
@@ -4002,7 +4011,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             }
         }
 
-        if( lumiaArcWantsRaw() && (getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdrCapture) && raw_images.size() == 3 && raw_images.get(0).captureResult != null ) {
+        if( lumiaArcWantsRaw() && (getPhotoMode() == PhotoMode.HDR || LumiaWindowsArc.autoHdr()) && raw_images.size() == 3 && raw_images.get(0).captureResult != null ) {
             List<android.media.Image> imgs = new ArrayList<>();
             List<android.hardware.camera2.CaptureResult> results = new ArrayList<>();
             for(RawImage r : raw_images) { imgs.add(r.getImage()); results.add(r.captureResult); }

@@ -7080,6 +7080,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      *  set to true (so that things work okay in continuous picture focus mode).
      */
     private void takePhotoWhenFocused(boolean continuous_fast_burst) {
+        LumiaWindowsArc.mark("focus_ready");
         // should be called when auto-focused
         if( MyDebug.LOG )
             Log.d(TAG, "takePhotoWhenFocused");
@@ -7137,6 +7138,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
         final CameraController exactOwner = camera_controller;
         CameraController.PictureCallback pictureCallback = new CameraController.PictureCallback() {
+            // NOT 1:1 with Windows. Keep late JPEG/RAW callbacks paired
+            // with this shutter even after another preview starts.
+            private volatile LumiaWindowsArc.Capture arcCapture;
             private boolean success = false; // whether jpeg callback succeeded
             private boolean has_date = false;
             private Date current_date = null;
@@ -7144,6 +7148,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             public void onStarted() {
                 if( MyDebug.LOG )
                     Log.d(TAG, "onStarted");
+                arcCapture = LumiaWindowsArc.captureStarted();
                 applicationInterface.onCaptureStarted();
                 if( applicationInterface.getBurstForNoiseReduction() && applicationInterface.getNRModePref() == ApplicationInterface.NRModePref.NRMODE_LOW_LIGHT ) {
                     if( camera_controller.getBurstTotal() >= CameraController.N_IMAGES_NR_DARK_LOW_LIGHT ) {
@@ -7280,7 +7285,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 if( MyDebug.LOG )
                     Log.d(TAG, "onPictureTaken");
                 initDate();
-                if( !applicationInterface.onPictureTaken(data, current_date, location, exact) ) {
+                if( !LumiaWindowsArc.forCapture(arcCapture, () ->
+                        applicationInterface.onPictureTaken(data, current_date, location, exact)) ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "applicationInterface.onPictureTaken failed");
                     success = false;
@@ -7299,7 +7305,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 if( MyDebug.LOG )
                     Log.d(TAG, "onRawPictureTaken");
                 initDate();
-                if( !applicationInterface.onRawPictureTaken(raw_image, current_date, exact) ) {
+                if( !LumiaWindowsArc.forCapture(arcCapture, () ->
+                        applicationInterface.onRawPictureTaken(raw_image, current_date, exact)) ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "applicationInterface.onRawPictureTaken failed");
                 }
@@ -7311,7 +7318,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 initDate();
 
                 success = true;
-                if( !applicationInterface.onBurstPictureTaken(images, current_date, location) ) {
+                if( !LumiaWindowsArc.forCapture(arcCapture, () ->
+                        applicationInterface.onBurstPictureTaken(images, current_date, location)) ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "applicationInterface.onBurstPictureTaken failed");
                     success = false;
@@ -7323,7 +7331,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                     Log.d(TAG, "onRawBurstPictureTaken");
                 initDate();
 
-                if( !applicationInterface.onRawBurstPictureTaken(raw_images, current_date) ) {
+                if( !LumiaWindowsArc.forCapture(arcCapture, () ->
+                        applicationInterface.onRawBurstPictureTaken(raw_images, current_date)) ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "applicationInterface.onRawBurstPictureTaken failed");
                 }
