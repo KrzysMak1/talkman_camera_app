@@ -2186,14 +2186,8 @@ public class ImageSaver extends Thread {
             if (!file.equals(publishedFile(ctx,uri)) || !java.util.Arrays.equals(snapshot,digest(file)))
                 throw new IOException("photo moved or edited");
             android.system.Os.rename(tmp.getPath(),file.getPath());
-            // Deleted between the check above and the rename (pause preview, another app): keep it deleted.
-            try (android.database.Cursor row=ctx.getContentResolver().query(uri,
-                    new String[]{MediaStore.Images.Media._ID},null,null,null)) {
-                if (row!=null && row.getCount()==0) {
-                    if (!file.delete()) Log.w(TAG,"deleted photo came back");
-                    return;
-                }
-            }
+            // Never delete the file here when its MediaStore row is missing: a rename through FUSE may give
+            // the photo a new row, and a good photo would be lost. The viewer refuses delete while pending.
             LumiaWindowsArc.mark("file_arc");
             android.media.MediaScannerConnection.scanFile(ctx,new String[]{file.getPath()},
                     new String[]{"image/jpeg"},null);
