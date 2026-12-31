@@ -10,6 +10,8 @@ import net.sourceforge.opencamera.lumiaui.ViewerModel.Edit;
 import net.sourceforge.opencamera.lumiaui.ViewerModel.Kind;
 
 import org.junit.Test;
+import java.util.Collections;
+import static org.junit.Assert.assertArrayEquals;
 
 import java.util.Arrays;
 
@@ -79,5 +81,14 @@ public class ViewerModelTest {
         assertTrue(ViewerModel.canPan(-50, 200, 100, 1));
         assertFalse(ViewerModel.canPan(0, 200, 100, -1));
         assertFalse(ViewerModel.canPan(-100, 200, 100, 1));
+    }
+
+    @Test public void deleteOffersRawOnlyAsItsOwnChoice() {
+        assertEquals(Collections.singletonList(ViewerModel.DeleteChoice.PHOTO), ViewerModel.deleteChoices(false));
+        assertEquals(Arrays.asList(ViewerModel.DeleteChoice.PHOTO, ViewerModel.DeleteChoice.PHOTO_AND_RAW),
+                ViewerModel.deleteChoices(true));
+        assertArrayEquals(new String[] {"IMG_1.dng", "IMG_1.DNG"}, ViewerModel.rawNames("IMG_1.jpg"));
+        assertEquals(0, ViewerModel.rawNames("IMG_1").length);
+        assertEquals(0, ViewerModel.rawNames(null).length);
     }
 }

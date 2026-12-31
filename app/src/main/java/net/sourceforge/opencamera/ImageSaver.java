@@ -2186,6 +2186,14 @@ public class ImageSaver extends Thread {
             if (!file.equals(publishedFile(ctx,uri)) || !java.util.Arrays.equals(snapshot,digest(file)))
                 throw new IOException("photo moved or edited");
             android.system.Os.rename(tmp.getPath(),file.getPath());
+            // Deleted between the check above and the rename (pause preview, another app): keep it deleted.
+            try (android.database.Cursor row=ctx.getContentResolver().query(uri,
+                    new String[]{MediaStore.Images.Media._ID},null,null,null)) {
+                if (row!=null && row.getCount()==0) {
+                    if (!file.delete()) Log.w(TAG,"deleted photo came back");
+                    return;
+                }
+            }
             LumiaWindowsArc.mark("file_arc");
             android.media.MediaScannerConnection.scanFile(ctx,new String[]{file.getPath()},
                     new String[]{"image/jpeg"},null);
@@ -2219,12 +2227,14 @@ public class ImageSaver extends Thread {
             if (uri==null || snapshot==null) return;
             final File file=publishedFile(ctx,uri);
             LumiaWindowsArc.mark("background_start");
+            net.sourceforge.opencamera.lumiaui.MediaFinishing.begin(uri.toString());
             arcSaver.execute(() -> {
                 try {
                     replacePhoto(ctx,uri,request,original,file,snapshot);
                 } catch (Exception | OutOfMemoryError e) {
                     Log.w(TAG,"ARC background failed",e);
                 } finally {
+                    net.sourceforge.opencamera.lumiaui.MediaFinishing.end(uri.toString());
                     LumiaWindowsArc.discard(original);
                     arcJobFinished();
                 }
@@ -2234,6 +2244,7 @@ public class ImageSaver extends Thread {
             Log.w(TAG,"ARC background unavailable",e);
         } finally {
             if (!queued) {
+                if (uri != null) net.sourceforge.opencamera.lumiaui.MediaFinishing.end(uri.toString());
                 LumiaWindowsArc.discard(original);
                 arcJobFinished();
             }
@@ -2548,6 +2559,8 @@ public class ImageSaver extends Thread {
 
                 if( picFile != null && saveUri == null ) {
                     // broadcast for SAF is done later, when we've actually written out the file
+                    if( !request.image_capture_intent )
+                        LumiaLockedSession.record(main_activity, picFile.getAbsolutePath(), request.current_date.getTime());
                     storageUtils.broadcastFile(picFile, true, false, update_thumbnail, hasnoexifdatetime, null);
                     main_activity.test_last_saved_image = picFile.getAbsolutePath();
                 }
@@ -2561,6 +2574,8 @@ public class ImageSaver extends Thread {
 
                 if( saveUri != null ) {
                     success = true;
+                    if( !request.image_capture_intent )
+                        LumiaLockedSession.record(main_activity, saveUri.toString(), request.current_date.getTime());
 
                     if( use_media_store ) {
                         if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ) {

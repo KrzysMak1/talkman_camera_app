@@ -6,11 +6,13 @@ import android.app.KeyguardManager;
 import android.app.PendingIntent;
 import android.app.RecoverableSecurityException;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.IntentSender;
 import android.content.SharedPreferences;
 import android.database.ContentObserver;
@@ -86,6 +88,10 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
     private static final int DELETE_RETRY = 3; // Android 10: access granted, delete again
     private static final String STATE_URI = "review_uri";
     private static final String STATE_MIME = "review_mime";
+    private static final String STATE_DELETING = "delete_uri";
+    private static final String STATE_DELETING_MIME = "delete_mime";
+    private static final String STATE_DELETING_NAME = "delete_name";
+    private static final String STATE_DELETING_RAW = "delete_raw";
     private static final String VIDEO_POSITION = "video_position";
     private static final String STILL_NAMES = "lumia_viewer_still";
     private static final String MOVING_NAMES = "lumia_viewer_moving";
@@ -173,9 +179,15 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
     private volatile int frameWanted;
     private volatile boolean frameBusy;
     private MediaMetadataRetriever frames; // used on the io thread only
+    private Page framePage; // shows the chosen frame instead of its own picture
 
-    private Item deleting;
+    private Item deleting; // set until the delete is over, also while Android asks the user
     private String deletingName; // of the Rich Capture archive kept beside the photo
+    private Uri deletingRaw; // the DNG, only when its own choice was taken
+    private boolean preparingDelete;
+    private boolean askingSystem; // the answer comes back even to a recreated activity
+    private boolean rollLoaded;
+    private BroadcastReceiver screenOff; // over the lock screen the viewer does not outlive the screen
 
     @Override
     protected void onCreate(Bundle savedState) {
@@ -186,8 +198,10 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
             source = Uri.parse(savedState.getString(STATE_URI));
             type = savedState.getString(STATE_MIME);
         }
-        secure = getIntent().getBooleanExtra(LumiaLivingViewerActivity.EXTRA_SECURE, false);
-        if (source == null || (secure && !LumiaLivingViewerActivity.inSecureSession(this, source))) {
+        // Once unlocked, a recreated viewer is an ordinary one.
+        secure = getIntent().getBooleanExtra(LumiaLivingViewerActivity.EXTRA_SECURE, false)
+                && LumiaLockedSession.locked(this);
+        if (source == null || (secure && !LumiaLockedSession.contains(source.toString()))) {
             finish();
             return;
         }
@@ -197,8 +211,23 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
             finish();
             return;
         }
-        // like the camera itself: this session's photos over the lock screen
-        if (secure && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setShowWhenLocked(true);
+        if (secure) {
+            showOverLock(true); // like the camera itself: this session's photos over the lock screen
+            screenOff = new BroadcastReceiver() {
+                @Override public void onReceive(Context context, Intent intent) {
+                    finish();
+                }
+            };
+            registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        }
+        if (savedState != null && savedState.getString(STATE_DELETING) != null) {
+            deleting = new Item(Uri.parse(savedState.getString(STATE_DELETING)),
+                    savedState.getString(STATE_DELETING_MIME));
+            deletingName = savedState.getString(STATE_DELETING_NAME);
+            String raw = savedState.getString(STATE_DELETING_RAW);
+            deletingRaw = raw == null ? null : Uri.parse(raw);
+            askingSystem = true;
+        }
         videoPosition = savedState == null ? 0 : savedState.getInt(VIDEO_POSITION);
         current = new Item(source, mime);
         items.add(current);
@@ -276,6 +305,10 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
     protected void onStart() {
         super.onStart();
         if (current == null) return;
+        if (secure && LumiaLockedSession.locked(this) && !LumiaLockedSession.contains(current.uri.toString())) {
+            finish(); // another locked session than the one this photo belongs to
+            return;
+        }
         started = true;
         MediaFinishing.addListener(finishingChanged);
         observe(current.uri);
@@ -287,6 +320,8 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
     @Override
     protected void onResume() {
         super.onResume();
+        // unlocked in the meantime: the next lock covers this screen like any other
+        if (secure && !LumiaLockedSession.locked(this)) showOverLock(false);
         if (current == null || playing) return;
         chrome.setPlay(current.video() ? WinViewerChrome.Play.PLAY : WinViewerChrome.Play.NONE);
         if (current.video() && videoPosition > 0 && !prepared) showVideo(false); // the paused frame again
@@ -321,6 +356,8 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
 
     @Override
     protected void onDestroy() {
+        if (screenOff != null) unregisterReceiver(screenOff);
+        screenOff = null;
         main.removeCallbacksAndMessages(null);
         final File oldClip = clip;
         io.execute(() -> {
@@ -339,6 +376,12 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
         state.putString(STATE_URI, current.uri.toString());
         state.putString(STATE_MIME, current.mime);
         state.putInt(VIDEO_POSITION, videoPosition);
+        if (deleting != null && askingSystem) {
+            state.putString(STATE_DELETING, deleting.uri.toString());
+            state.putString(STATE_DELETING_MIME, deleting.mime);
+            state.putString(STATE_DELETING_NAME, deletingName);
+            state.putString(STATE_DELETING_RAW, deletingRaw == null ? null : deletingRaw.toString());
+        }
     }
 
     @Override
@@ -371,6 +414,7 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
 
     /** Fills the pager with the folder of the current item, newest first. */
     private void loadRoll() {
+        if (deleting != null) return; // listed again when the delete is over
         final int request = ++rollGeneration;
         final Item wanted = current;
         io.execute(() -> {
@@ -416,23 +460,29 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
                 + (scoped ? "relative_path=? AND is_pending=0" : pathColumn + " LIKE ?");
         List<Item> roll = new ArrayList<>();
         try (Cursor c = getContentResolver().query(files, new String[]{MediaStore.MediaColumns._ID,
-                        MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.MediaColumns.MIME_TYPE,
-                        MediaStore.MediaColumns.DATE_ADDED}, where,
+                        MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.MediaColumns.MIME_TYPE}, where,
                 new String[]{scoped ? folder : folder + "%"},
                 MediaStore.MediaColumns.DATE_ADDED + " DESC, " + MediaStore.MediaColumns._ID + " DESC")) {
             while (c != null && c.moveToNext()) {
                 String mime = LumiaReviewMedia.resolveMime(c.getString(2), null);
-                if (mime == null || (secure && !LumiaLivingViewerActivity.addedInSession(c.getLong(3)))) continue;
+                if (mime == null) continue;
                 Uri collection = c.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
                         ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                roll.add(new Item(ContentUris.withAppendedId(collection, c.getLong(0)), mime));
+                Uri uri = ContentUris.withAppendedId(collection, c.getLong(0));
+                if (secure && !LumiaLockedSession.contains(uri.toString())) continue;
+                roll.add(new Item(uri, mime));
             }
         }
         return roll;
     }
 
     private void showRoll(List<Item> roll, Item wanted, boolean exists) {
-        if (wanted != current) return;
+        if (wanted != current || deleting != null) return;
+        rollLoaded = true;
+        if (!exists && roll.isEmpty()) {
+            finish(); // nothing left to show
+            return;
+        }
         int index = -1;
         for (int i = 0; i < roll.size(); i++) {
             if (wanted.id >= 0 && roll.get(i).id == wanted.id) {
@@ -442,7 +492,7 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
         }
         if (index >= 0) {
             roll.set(index, wanted);
-        } else if (!exists && !roll.isEmpty() && !secure) {
+        } else if (!exists) {
             index = 0; // the remembered item was deleted: show the newest one
         } else {
             return;
@@ -480,6 +530,7 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
     /** Resets everything which belongs to one item and reads what the new one offers. */
     private void setupCurrent(int restorePosition) {
         final int request = ++generation;
+        if (frameMode) leaveFrames(); // the item changed under the frame selection
         stopVideo();
         final Item item = current;
         final File oldClip = clip;
@@ -709,7 +760,7 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
 
     private void checkCurrentChanged() {
         final Page page = pages.get(current);
-        if (page == null || page.signature == null) return;
+        if (deleting != null || page == null || page.signature == null) return;
         final Uri uri = page.item.uri;
         io.execute(() -> {
             String now = signature(uri);
@@ -883,8 +934,8 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
                 frameMode = true;
                 duration = length;
                 pager.locked = true;
-                Page page = pages.get(current);
-                if (page != null) page.view.setZoomable(false);
+                framePage = pages.get(current);
+                if (framePage != null) framePage.view.setZoomable(false);
                 chrome.setFrameMode(true);
                 requestFrame(start < 0 ? length : start);
             });
@@ -919,16 +970,20 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
         });
     }
 
-    private void exitFrames(boolean replay) {
+    private void leaveFrames() {
         frameMode = false;
         pager.locked = false;
         chrome.setFrameMode(false);
         io.execute(this::releaseFrames);
-        Page page = pages.get(current);
-        if (page != null) {
-            page.view.setZoomable(!current.video());
-            load(page);
+        if (framePage != null && !framePage.dead) {
+            framePage.view.setZoomable(!framePage.item.video());
+            load(framePage);
         }
+        framePage = null;
+    }
+
+    private void exitFrames(boolean replay) {
+        leaveFrames();
         if (living && replay) playMotion();
         if (current.video()) chrome.setProgress(videoPosition, duration);
         if (started) loadRoll(); // lists the saved frames
@@ -957,6 +1012,7 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
                 frame.compress(Bitmap.CompressFormat.JPEG, 95, jpeg);
                 Uri saved = LumiaLivingViewerActivity.saveNew(this, false, name,
                         new ByteArrayInputStream(jpeg.toByteArray()));
+                listInSession(saved);
                 Log.i(TAG, "LIVING_EXPORT_FRAME " + saved + " " + frame.getWidth() + "x" + frame.getHeight());
                 exported(getString(R.string.lumia_review_frame_saved, LumiaLivingViewerActivity.folder(this)));
             } catch (Exception | OutOfMemoryError e) {
@@ -973,6 +1029,7 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
         io.execute(() -> {
             try (InputStream in = new FileInputStream(source)) {
                 Uri saved = LumiaLivingViewerActivity.saveNew(this, true, name, in);
+                listInSession(saved);
                 Log.i(TAG, "LIVING_EXPORT_VIDEO " + saved + " bytes=" + source.length());
                 exported(getString(R.string.lumia_review_video_saved, LumiaLivingViewerActivity.folder(this)));
             } catch (Exception e) {
@@ -1036,6 +1093,10 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
         });
     }
 
+    private void listInSession(Uri saved) {
+        if (secure) LumiaLockedSession.record(this, saved.toString(), System.currentTimeMillis());
+    }
+
     private static String stamp() {
         return new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
     }
@@ -1050,15 +1111,28 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
 
     /** Commands which leave this screen or change files need the phone unlocked. */
     private void unlockThen(Runnable action) {
-        KeyguardManager keyguard = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-        if (keyguard == null || !keyguard.isKeyguardLocked()) {
+        if (!LumiaLockedSession.locked(this)) {
             action.run();
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            KeyguardManager keyguard = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
             keyguard.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
                 @Override public void onDismissSucceeded() {
+                    showOverLock(false);
                     action.run();
                 }
             });
+        } else {
+            WinNotice.show(this, getText(R.string.lumia_viewer_unlock_first));
+        }
+    }
+
+    private void showOverLock(boolean show) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(show);
+        } else if (show) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
         }
     }
 
@@ -1353,19 +1427,97 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
 
     @Override
     public void onDelete() {
+        if (deleting != null || preparingDelete) return;
         stopVideo();
-        unlockThen(() -> {
-            final Item item = current;
-            WinDialog.show(this, getText(R.string.lumia_viewer_delete_title),
-                    getText(R.string.lumia_viewer_delete_text), getText(R.string.lumia_viewer_delete),
-                    () -> delete(item), getText(R.string.win_NLNokiaCameraCaptureCropCancelButtonText));
+        unlockThen(() -> prepareDelete(current));
+    }
+
+    /** Looks up what else belongs to the photo, then asks. */
+    private void prepareDelete(Item item) {
+        preparingDelete = true;
+        io.execute(() -> {
+            String name = LumiaLivingViewerActivity.displayName(this, item.uri);
+            Uri raw = null;
+            try {
+                raw = findRaw(item, name);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "No RAW lookup", e);
+            }
+            File versions = LumiaRichNar.fileFor(this, name);
+            final boolean rich = versions != null && versions.isFile();
+            final Uri found = raw;
+            main.post(() -> {
+                preparingDelete = false;
+                if (item == current && !isDestroyed() && !isFinishing()) confirmDelete(item, name, found, rich);
+            });
         });
     }
 
-    private void delete(Item item) {
+    private void confirmDelete(Item item, String name, Uri raw, boolean rich) {
+        StringBuilder text = new StringBuilder(getString(R.string.lumia_viewer_delete_text));
+        if (rich) text.append("\n\n").append(getString(R.string.lumia_viewer_delete_rich));
+        if (raw != null) text.append("\n\n").append(getString(R.string.lumia_viewer_delete_raw));
+        List<ViewerModel.DeleteChoice> choices = ViewerModel.deleteChoices(raw != null);
+        CharSequence[] labels = new CharSequence[choices.size()];
+        Runnable[] actions = new Runnable[choices.size()];
+        for (int i = 0; i < labels.length; i++) {
+            boolean both = choices.get(i) == ViewerModel.DeleteChoice.PHOTO_AND_RAW;
+            labels[i] = getText(both ? R.string.lumia_viewer_delete_photo_raw
+                    : raw != null ? R.string.lumia_viewer_delete_photo_only : R.string.lumia_viewer_delete);
+            actions[i] = () -> delete(item, name, both ? raw : null);
+        }
+        WinDialog.choose(this, getText(R.string.lumia_viewer_delete_title), text, labels, actions,
+                getText(R.string.win_NLNokiaCameraCaptureCropCancelButtonText));
+    }
+
+    /** The DNG saved by this app beside a JPEG, or null. */
+    private Uri findRaw(Item item, String name) {
+        String[] names = ViewerModel.rawNames(name);
+        if (item.id < 0 || names.length == 0 || !"image/jpeg".equals(item.mime)) return null;
+        Uri files = MediaStore.Files.getContentUri("external");
+        boolean scoped = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+        String folder = null;
+        try (Cursor c = getContentResolver().query(files,
+                new String[]{scoped ? "relative_path" : MediaStore.MediaColumns.DATA},
+                MediaStore.MediaColumns._ID + "=?", new String[]{String.valueOf(item.id)}, null)) {
+            if (c != null && c.moveToFirst()) folder = c.getString(0);
+        }
+        if (folder == null) return null;
+        String where;
+        String[] args;
+        if (scoped) {
+            where = MediaStore.MediaColumns.DISPLAY_NAME + " IN (?,?) AND relative_path=? AND owner_package_name=?";
+            args = new String[]{names[0], names[1], folder, getPackageName()};
+        } else {
+            folder = folder.substring(0, folder.lastIndexOf('/') + 1);
+            where = MediaStore.MediaColumns.DATA + " IN (?,?)";
+            args = new String[]{folder + names[0], folder + names[1]};
+        }
+        try (Cursor c = getContentResolver().query(files, new String[]{MediaStore.MediaColumns._ID},
+                where, args, null)) {
+            return c != null && c.moveToFirst() ? ContentUris.withAppendedId(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0)) : null;
+        }
+    }
+
+    private void delete(Item item, String name, Uri raw) {
+        if (MediaFinishing.isPending(item.uri.toString())) {
+            // the background processing would rename its result over the deleted file
+            WinNotice.show(this, getText(R.string.lumia_viewer_finishing));
+            return;
+        }
         deleting = item;
+        deletingName = name;
+        deletingRaw = raw;
+        runDelete();
+    }
+
+    private void runDelete() {
+        final Item item = deleting;
+        final String name = deletingName;
+        final Uri raw = deletingRaw;
+        rollGeneration++; // a listing under way would bring the item back
         io.execute(() -> {
-            deletingName = LumiaLivingViewerActivity.displayName(this, item.uri);
             boolean deleted = false;
             try {
                 if (DocumentsContract.isDocumentUri(this, item.uri)) {
@@ -1380,18 +1532,29 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
                 Log.w(TAG, "Delete failed", e);
             }
             final boolean done = deleted;
+            if (done) deleteCompanions(name, raw); // here, so that a recreated screen loses nothing
             main.post(() -> {
-                if (done) deleted(item);
-                else if (!isDestroyed()) WinNotice.show(this, getText(R.string.lumia_viewer_delete_failed));
+                if (isDestroyed()) return;
+                if (done) deleted();
+                else deleteFailed();
             });
         });
+    }
+
+    private void deleteFailed() {
+        deleting = null;
+        deletingRaw = null;
+        WinNotice.show(this, getText(R.string.lumia_viewer_delete_failed));
+        loadRoll();
     }
 
     private boolean askSystem(Item item, SecurityException refused) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && item.id >= 0) {
-                PendingIntent request = MediaStore.createDeleteRequest(getContentResolver(),
-                        Collections.singletonList(item.uri));
+                List<Uri> uris = new ArrayList<>();
+                uris.add(item.uri);
+                if (deletingRaw != null) uris.add(deletingRaw);
+                PendingIntent request = MediaStore.createDeleteRequest(getContentResolver(), uris);
                 ask(request.getIntentSender(), DELETE_GRANTED);
                 return true;
             }
@@ -1410,40 +1573,72 @@ public class LumiaMediaReviewActivity extends Activity implements WinViewerChrom
         main.post(() -> {
             if (isDestroyed()) return;
             try {
+                askingSystem = true;
                 startIntentSenderForResult(sender, request, null, 0, 0, 0);
             } catch (IntentSender.SendIntentException e) {
                 Log.w(TAG, "No delete request", e);
-                WinNotice.show(this, getText(R.string.lumia_viewer_delete_failed));
+                deleteFailed();
             }
         });
     }
 
-    private void deleted(Item item) {
-        File versions = LumiaRichNar.fileFor(this, deletingName);
-        if (versions != null && versions.isFile() && !versions.delete()) Log.w(TAG, "Rich Capture archive left");
-        int index = items.indexOf(item);
-        if (index < 0 || isDestroyed()) return;
-        rollGeneration++; // a listing started before the delete would bring the item back
-        items.remove(index);
-        int next = ViewerModel.indexAfterDelete(index, items.size());
-        if (next < 0) {
-            finish();
-            return;
+    private void deleted() {
+        Item item = deleting;
+        deleting = null;
+        deletingRaw = null;
+        rollGeneration++;
+        int index = -1;
+        for (int i = 0; i < items.size(); i++) {
+            Item listed = items.get(i);
+            if (listed.uri.equals(item.uri) || (item.id >= 0 && listed.id == item.id)) index = i;
         }
+        if (index >= 0) items.remove(index);
         adapter.notifyDataSetChanged();
-        pager.setCurrentItem(next, false);
-        select(next);
+        if (index >= 0 && !items.isEmpty()) {
+            int next = ViewerModel.indexAfterDelete(index, items.size());
+            pager.setCurrentItem(next, false);
+            select(next);
+        } else if (index >= 0 && rollLoaded) {
+            finish();
+        } else {
+            loadRoll(); // recreated before the folder was listed again
+        }
+    }
+
+    /** The versions archive and, if chosen, the RAW file of a deleted photo. */
+    private void deleteCompanions(String name, Uri raw) {
+        File versions = LumiaRichNar.fileFor(this, name);
+        if (versions != null && versions.isFile() && !versions.delete()) Log.w(TAG, "Rich Capture archive left");
+        if (raw == null) return;
+        try {
+            getContentResolver().delete(raw, null, null);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "RAW not deleted", e);
+            main.post(() -> {
+                if (!isDestroyed()) WinNotice.show(this, getText(R.string.lumia_viewer_delete_failed));
+            });
+        }
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (result != RESULT_OK) return;
-        if (request == DELETE_GRANTED && deleting != null) {
-            deleted(deleting);
-        } else if (request == DELETE_RETRY && deleting != null) {
-            delete(deleting);
-        } else if (request == TRIM && data != null && data.getData() != null) {
+        if (request == DELETE_GRANTED || request == DELETE_RETRY) {
+            if (deleting == null) return;
+            askingSystem = false;
+            if (result != RESULT_OK) {
+                deleting = null;
+                deletingRaw = null;
+                loadRoll();
+            } else if (request == DELETE_RETRY) {
+                runDelete();
+            } else {
+                // the RAW file, if chosen, went with the same system request
+                final String name = deletingName;
+                io.execute(() -> deleteCompanions(name, null));
+                deleted();
+            }
+        } else if (request == TRIM && result == RESULT_OK && data != null && data.getData() != null) {
             current = new Item(data.getData(), "video/mp4"); // show the trimmed copy
             items.clear();
             items.add(current);

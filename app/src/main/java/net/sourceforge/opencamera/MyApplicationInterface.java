@@ -2240,6 +2240,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     @Override
     public void startingVideo() {
+        lumia_video_started_at = System.currentTimeMillis();
         // review 23.11 #13: Play the start cue before the recorder starts.
         main_activity.playWindowsSound(WinSound.VIDEO_START);
         if( sharedPreferences.getBoolean(PreferenceKeys.LockVideoPreferenceKey, false) ) {
@@ -2742,6 +2743,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
     // review 23.11 #8: Keep the recording URI across activity recreation and gallery updates.
     private static final String LAST_RECORDED_VIDEO = "lumia_last_recorded_video";
+    private long lumia_video_started_at;
 
     public Uri getLastRecordedVideoUri() {
         String uri = sharedPreferences.getString(LAST_RECORDED_VIDEO, null);
@@ -2764,6 +2766,9 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             Log.d(TAG, "filename " + filename);
         }
         boolean done = false;
+        // before the branches below: the media scanner adds its own uri for a listed name
+        LumiaLockedSession.record(main_activity, video_method == VideoMethod.FILE ? filename
+                : uri == null ? null : uri.toString(), lumia_video_started_at);
         // clear just in case we're unable to update this - don't want an out of date cached uri
         storageUtils.clearLastMediaScanned();
         if( video_method == VideoMethod.MEDIASTORE ) {

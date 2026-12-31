@@ -18,6 +18,7 @@ public class OpenCameraApplication extends Application {
         super.onCreate();
         checkAppReplacingState();
         LumiaControls.init(this);
+        LumiaLockedSession.install(this);
     }
 
     private void checkAppReplacingState() {

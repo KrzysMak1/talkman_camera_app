@@ -2,6 +2,8 @@
 package net.sourceforge.opencamera.lumiaui;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -52,6 +54,22 @@ public final class ViewerModel {
     /** A Living Image plays on its own unless the file or the user says it is a still. */
     public static boolean still(Boolean userChoice, boolean disabledInFile) {
         return userChoice != null ? userChoice : disabledInFile;
+    }
+
+    /** What the delete dialog offers; a RAW file is only ever removed by its own choice. */
+    public enum DeleteChoice { PHOTO, PHOTO_AND_RAW }
+
+    public static List<DeleteChoice> deleteChoices(boolean rawExists) {
+        return rawExists ? Arrays.asList(DeleteChoice.PHOTO, DeleteChoice.PHOTO_AND_RAW)
+                : Collections.singletonList(DeleteChoice.PHOTO);
+    }
+
+    /** File names a DNG of the same shot can have, or an empty array without a photo name. */
+    public static String[] rawNames(String photoName) {
+        int dot = photoName == null ? -1 : photoName.lastIndexOf('.');
+        if (dot <= 0) return new String[0];
+        String base = photoName.substring(0, dot);
+        return new String[] {base + ".dng", base + ".DNG"};
     }
 
     /** "00:05" as on the Windows transport bar; hours only when needed. */

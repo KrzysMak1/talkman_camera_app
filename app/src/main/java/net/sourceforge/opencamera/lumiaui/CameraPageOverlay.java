@@ -116,11 +116,13 @@ public final class CameraPageOverlay extends FrameLayout {
     private int iconRotation = 0;
     private long zoomShownAt;
     private ProItemView openItem;
+    private boolean idleControlsVisible = true;
     private int dialAppliedIndex;
     private CameraController dialCamera;
     private MyApplicationInterface.PhotoMode dialPhotoMode;
     private boolean dialVideo;
     private boolean proReady;
+    private boolean saveQueueFull;
     private ViewfinderModeState state;
     private ViewfinderModeState.Mode displayedMode;
     private int displayedCameraId = -1;
@@ -240,6 +242,7 @@ public final class CameraPageOverlay extends FrameLayout {
         settings.setOnClickListener(v -> WinSettingsActivity.start(activity)); // stage 5: Windows settings panel
         pause.setOnClickListener(activity::clickedPauseVideo);
 
+        setClipToPadding(false); // scrims and the focus ring reach the edges of the window
         info = new ViewfinderInfoView(activity);
         addView(info, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -305,9 +308,10 @@ public final class CameraPageOverlay extends FrameLayout {
         // Full-res wp_ss_20261124: pill right edge 2 epx from the screen edge (ui-fullres-20261124).
         rail.rightMargin = px(2);
         addView(dashboard, rail);
-        dashboard.flash.setOnClickListener(v -> cycleFlash());
-        dashboard.rich.setOnClickListener(v -> cycleRichCapture());
-        dashboard.timer.setOnClickListener(v -> cycleTimer());
+        // The rail stays lit during a capture, as in Windows; a tap then does nothing.
+        dashboard.flash.setOnClickListener(v -> { if (!capturing()) cycleFlash(); });
+        dashboard.rich.setOnClickListener(v -> { if (!capturing()) cycleRichCapture(); });
+        dashboard.timer.setOnClickListener(v -> { if (!capturing()) cycleTimer(); });
         dashboard.slowMotion.setOnClickListener(v -> toggleSlowMotion());
         front.setOnClickListener(activity::clickedSwitchCamera);
         // Expanding the dashboard is Windows Pro mode: "Profesjonalny" title (LensTitle), dials per control.
@@ -583,7 +587,10 @@ public final class CameraPageOverlay extends FrameLayout {
         dashboard.setVisibility(panorama ? INVISIBLE : VISIBLE);
         capture.setMode(panoramaActive ? CaptureButtonState.Mode.PANORAMA_RECORDING : state.captureMode);
         // Retain the touch target through a timer or burst so the user can cancel it.
-        capture.setEnabled(panorama ? panoramaActive || (panoramaReady && !finishingPanorama) : ready && !state.startingVideo);
+        saveQueueFull = saveQueueFull(preview, panoramaActive);
+        capture.setEnabled(CaptureButtonState.enabled(
+                panorama ? panoramaActive || (panoramaReady && !finishingPanorama) : ready && !state.startingVideo,
+                preview.isTakingPhotoOrOnTimer(), saveQueueFull));
         capture.setCountdown(!panoramaActive && ready && preview.isOnTimer());
         if (panoramaActive) {
             capture.setContentDescription(activity.getString(R.string.win_WindowsCameraAccessibilityStopCapture)
@@ -635,14 +642,15 @@ public final class CameraPageOverlay extends FrameLayout {
         updateCounter();
 
         String flash = preview.getCurrentFlashValue();
-        dashboard.flash.setEnabled((idle || recording) && flashValues().size() > 1);
+        boolean held = busy && !preview.isOnTimer(); // capturing: the rail keeps its look
+        dashboard.flash.setEnabled((idle || recording || held) && flashValues().size() > 1);
         updateFlashIcon(flash, inVideo);
         // During a capture Windows leaves the front button as it is; a tap does nothing then (canSwitchCamera).
         boolean frontHeld = busy && !preview.isOnTimer() && !preview.canSwitchCamera();
         front.setEnabled(idle && preview.canSwitchCamera() || frontHeld);
         front.setDockVisible(showIdleControls && (preview.canSwitchCamera() || frontHeld));
         refreshPro(); // Values and capabilities belong to the active camera.
-        dashboard.timer.setEnabled(idle && !inVideo && !panorama);
+        dashboard.timer.setEnabled((idle || held) && !inVideo && !panorama);
         long delay = activity.getApplicationInterface().getTimerPref() / 1000;
         WinGlyphs timerGlyph = delay == 0 ? WinGlyphs.TIMER_OFF : WinGlyphs.TIMER_OTHER;
         if (delay == 2) {
@@ -658,7 +666,7 @@ public final class CameraPageOverlay extends FrameLayout {
                         .replace("{0}", Long.toString(delay)));
         boolean richMode = photoMode == MyApplicationInterface.PhotoMode.Standard
                 || photoMode == MyApplicationInterface.PhotoMode.HDR;
-        dashboard.rich.setEnabled(idle && !inVideo && richMode
+        dashboard.rich.setEnabled((idle || held) && !inVideo && richMode
                 && (LumiaWindowsArc.enabled(activity) && preview.usingCamera2API() || activity.supportsHDR()));
         int richState = Arrays.asList(RICH_VALUES).indexOf(richValue());
         dashboard.rich.setGlyph(richState == 2 ? WinGlyphs.HDR_ON
@@ -753,6 +761,7 @@ public final class CameraPageOverlay extends FrameLayout {
         coverWindow(errorOverlay);
         coverWindow(suspended);
         coverWindow(panoramaSaving);
+        coverWindow(focus); // its points are measured from the corner of the overlay
         placeRail();
     }
 
@@ -924,12 +933,22 @@ public final class CameraPageOverlay extends FrameLayout {
     }
 
     private void setIdleControlsVisible(boolean visible, boolean panoramaActive, boolean busy) {
+        idleControlsVisible = visible;
         gallery.setEnabled(visible && !busy);
-        settings.setEnabled(visible);
+        updateDialDock();
         for (DashboardButtonView button : new DashboardButtonView[] {leftMode, rightMode, settings, gallery}) {
-            button.setDockVisible(visible);
+            if (button == gallery) button.setDockVisible(visible);
             if (panoramaActive && button.getVisibility() == VISIBLE) button.setVisibility(INVISIBLE);
         }
+    }
+
+    /** With a Pro dial open Windows leaves only the shutter and the last photo (wp_ss_20261124_0021, 0026, 0029). */
+    private void updateDialDock() {
+        boolean visible = idleControlsVisible && openItem == null;
+        settings.setEnabled(visible);
+        leftMode.setDockVisible(visible);
+        rightMode.setDockVisible(visible);
+        settings.setDockVisible(visible);
     }
 
     private void updateCounter() {
@@ -1341,6 +1360,12 @@ public final class CameraPageOverlay extends FrameLayout {
             return;
         }
         boolean onTimer = preview.isOnTimer();
+        // Saves finish in the background: give the shutter back as soon as there is room again.
+        if (saveQueueFull != saveQueueFull(preview,
+                activity.getApplicationInterface().getGyroSensor().isRecording())) {
+            refresh();
+            return;
+        }
         if (proReady != canUsePro(preview) || (timerDeadline != 0) != onTimer
                 || (openItem != null && !dialMatchesCamera(preview))) {
             refreshPro();
@@ -1563,8 +1588,38 @@ public final class CameraPageOverlay extends FrameLayout {
         }
     }
 
+    private boolean capturing() {
+        Preview preview = activity.getPreview();
+        return preview != null && preview.isTakingPhoto();
+    }
+
+    /** True while a new photo would be refused because earlier ones are still being saved. */
+    private boolean saveQueueFull(Preview preview, boolean panoramaActive) {
+        return preview.getCameraController() != null && !preview.isVideo() && !panoramaActive
+                && !preview.isTakingPhotoOrOnTimer() && !activity.getApplicationInterface().canTakeNewPhoto();
+    }
+
+    /** The save queue changed. */
+    public void queueChanged() {
+        Preview preview = activity.getPreview();
+        if (preview != null && isShown() && !activity.isAppPaused() && saveQueueFull != saveQueueFull(preview,
+                activity.getApplicationInterface().getGyroSensor().isRecording())) {
+            refresh();
+        }
+    }
+
     private void refreshPro() {
         Preview preview = activity.getPreview();
+        if (capturing() && preview.getCameraController() != null) {
+            // Windows leaves the Pro rail as it is during a capture; openDial refuses meanwhile.
+            proReady = false;
+            closeDial();
+            for (ProItemView item : dashboard.proItems) {
+                item.setCountdown(false);
+                item.setEnabled(supportsProControl(preview, item.spec));
+            }
+            return;
+        }
         if (preview == null || !canUsePro(preview)) {
             disablePro(preview != null && preview.isOnTimer());
             return;
@@ -1607,6 +1662,7 @@ public final class CameraPageOverlay extends FrameLayout {
         dial.setEnabled(true);
         dial.setVisibility(VISIBLE);
         dial.playVisibility(CurvedSliderState.Storyboard.BRING_IN);
+        updateDialDock();
     }
 
     private void closeDial() {
@@ -1618,6 +1674,7 @@ public final class CameraPageOverlay extends FrameLayout {
             dialCamera = null;
             dial.setEnabled(false);
             dial.playVisibility(CurvedSliderState.Storyboard.BRING_OUT);
+            updateDialDock();
         }
     }
 

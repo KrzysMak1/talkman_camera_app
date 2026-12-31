@@ -12,7 +12,6 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
-import android.content.ContentResolver;
 import android.content.ContentUris;
 //import android.content.ContentValues;
 import android.content.Context;
@@ -282,6 +281,8 @@ public class StorageUtils {
                     new MediaScannerConnection.OnScanCompletedListener() {
                         public void onScanCompleted(String path, Uri uri) {
                             failed_to_scan = false;
+                            if( uri != null )
+                                LumiaLockedSession.alias(saf_uri != null ? saf_uri.toString() : path, uri.toString());
                             if( MyDebug.LOG ) {
                                 Log.d(TAG, "Scanned " + path + ":");
                                 Log.d(TAG, "-> uri=" + uri);
@@ -1723,6 +1724,16 @@ public class StorageUtils {
             Log.d(TAG, "found cached most recent uri: " + uri);
             Log.d(TAG, "    is_raw: " + is_raw);
         }
+        // the cached item may have been deleted since; the check uri is the one we can open with SAF
+        Uri check = getLastMediaScannedCheckUri() != null ? getLastMediaScannedCheckUri() : uri;
+        if( uri != null && !opens(check) ) {
+            if( MyDebug.LOG )
+                Log.d(TAG, "uri no longer exists: " + check);
+            clearLastMediaScanned();
+            uri = null;
+            reviewUri = null;
+            is_raw = false;
+        }
         if( uri == null ) {
             if( MyDebug.LOG )
                 Log.d(TAG, "go to latest media");
@@ -1743,44 +1754,18 @@ public class StorageUtils {
             }
         }
 
-        if( uri != null && !MainActivity.useScopedStorage() ) {
-            // check uri exists
-            // note, with scoped storage this isn't reliable when using SAF - since we don't actually have permission to access mediastore URIs that
-            // were created via Storage Access Framework, even though Open Camera was the application that saved them(!)
-            try {
-                ContentResolver cr = context.getContentResolver();
-                ParcelFileDescriptor pfd = cr.openFileDescriptor(uri, "r");
-                if( pfd == null ) {
-                    if( MyDebug.LOG )
-                        Log.d(TAG, "uri no longer exists (1): " + uri);
-                    uri = null;
-                    reviewUri = null;
-                    is_raw = false;
-                }
-                else {
-                    pfd.close();
-                }
-            }
-            catch(IOException e) {
-                if( MyDebug.LOG )
-                    Log.d(TAG, "uri no longer exists (2): " + uri);
-                uri = null;
-                reviewUri = null;
-                is_raw = false;
-            }
-        }
         // Lumia (Windows lock-screen camera): while locked, only media of this camera session can be
         // viewed, in the Aparat viewer over the lock screen; nothing older and no gallery
-        android.app.KeyguardManager lumia_km = (android.app.KeyguardManager)context.getSystemService(Context.KEYGUARD_SERVICE);
-        if( lumia_km != null && lumia_km.isKeyguardLocked() && !((MainActivity)context).is_test ) {
-            Uri session = getLastMediaScanned();
-            if( session != null && !getLastMediaScannedIsRaw() && LumiaLivingViewerActivity.inSecureSession(context, session) ) {
+        if( LumiaLockedSession.locked(context) && !((MainActivity)context).is_test ) {
+            for( String saved : LumiaLockedSession.newestFirst() ) {
+                Uri session = Uri.parse(saved);
+                if( !"content".equals(session.getScheme()) || !opens(session) )
+                    continue;
                 context.startActivity(new Intent(context, LumiaLivingViewerActivity.class).setData(session)
                         .putExtra(LumiaLivingViewerActivity.EXTRA_SECURE, true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                return;
             }
-            else {
-                Log.i(TAG, "locked: no photo of this camera session to show");
-            }
+            Log.i(TAG, "locked: no photo of this camera session to show");
             return;
         }
         if (useLumiaReview && !is_raw && reviewUri != null && !((MainActivity) context).is_test
@@ -1871,6 +1856,15 @@ public class StorageUtils {
                     MyDebug.logStackTrace(TAG, "SecurityException from ACTION_VIEW startActivity", e);
                 }
             }
+        }
+    }
+
+    private boolean opens(Uri uri) {
+        try( ParcelFileDescriptor descriptor = context.getContentResolver().openFileDescriptor(uri, "r") ) {
+            return descriptor != null;
+        }
+        catch(IOException | RuntimeException e) {
+            return false;
         }
     }
 

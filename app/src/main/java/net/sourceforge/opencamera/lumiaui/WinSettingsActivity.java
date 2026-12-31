@@ -237,7 +237,6 @@ public final class WinSettingsActivity extends Activity {
         panel.videoResolutionCombo(getString(R.string.win_NLNokiaCameraResolutionText), videoLabel(video),
                 videoLabels, videoChoices.indexOf(video),
                 index -> setVideo(videoChoices.get(index)));
-        flickerReduction();
         boolean stabilizes = prefs.getBoolean(PreferenceKeys.VideoStabilizationPreferenceKey,
                 Boolean.parseBoolean(value("video_stabilization")));
         panel.toggle(getString(R.string.win_NLNokiaCameraDigitalStabilisationText), null,
@@ -259,6 +258,7 @@ public final class WinSettingsActivity extends Activity {
                 first = false;
             }
         }
+        flickerReduction();
         panel.toggle(getString(R.string.lumia_settings_fastshot), getString(R.string.lumia_settings_fastshot_summary),
                 WinSettingsView.CONTROL_GAP, prefs.getBoolean("lumia_fastshot", false),
                 on(), off(), (button, enabled) -> prefs.edit().putBoolean("lumia_fastshot", enabled).apply());
@@ -303,7 +303,7 @@ public final class WinSettingsActivity extends Activity {
                 v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse(ISSUES_URL))));
     }
 
-    /** SettingsControl.xaml PowerlineFrequencyCombo, between the video resolution and stabilisation.
+    /** SettingsControl.xaml PowerlineFrequencyCombo. The real Lumia 950 does not show it, so it is a port setting.
      *  The value is the app's antibanding preference, applied when the camera is opened again. */
     private void flickerReduction() {
         String selected = prefs.getString(PreferenceKeys.AntiBandingPreferenceKey,

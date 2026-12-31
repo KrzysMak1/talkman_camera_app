@@ -28,23 +28,6 @@ import java.util.Map;
 public final class LumiaLivingViewerActivity extends LumiaMediaReviewActivity {
     private static final String TAG = "LumiaLivingViewer";
     public static final String EXTRA_SECURE = "lumia_secure";
-    /** Start of the camera session launched over the lock screen (0 = not locked). */
-    public static volatile long secureSessionStartMs;
-
-    /** Media saved during the current lock-screen camera session. */
-    public static boolean inSecureSession(Context context, Uri uri) {
-        if (secureSessionStartMs == 0 || uri == null) return false;
-        try (android.database.Cursor c = context.getContentResolver().query(uri, new String[]{MediaStore.MediaColumns.DATE_ADDED}, null, null, null)) {
-            return c != null && c.moveToFirst() && addedInSession(c.getLong(0));
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    static boolean addedInSession(long dateAddedSeconds) {
-        return secureSessionStartMs != 0 && dateAddedSeconds * 1000L >= secureSessionStartMs - 2000;
-    }
-
     /** True when this media item is a Living Image (reads the 22-byte file tail only). */
     public static boolean isLivingImage(Context context, Uri uri) {
         try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(uri, "r");

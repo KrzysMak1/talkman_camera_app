@@ -2,6 +2,8 @@
 package net.sourceforge.opencamera.lumiaui;
 
 import org.junit.Test;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import static net.sourceforge.opencamera.lumiaui.CaptureButtonState.Interaction;
 import static net.sourceforge.opencamera.lumiaui.CaptureButtonState.Mode;
@@ -75,5 +77,12 @@ public class CaptureButtonStateTest {
         assertEquals(0x99000000, state.semiBackground);
         assertEquals(stopMark, state.stopMark);
         assertEquals(transitionMs, state.pointerTransitionMs);
+    }
+
+    @Test public void shutterIsDisabledWhileTheSaveQueueIsFull() {
+        assertTrue(CaptureButtonState.enabled(true, false, false));
+        assertFalse(CaptureButtonState.enabled(true, false, true));
+        assertTrue(CaptureButtonState.enabled(true, true, true)); // a burst or timer can still be cancelled
+        assertFalse(CaptureButtonState.enabled(false, false, false));
     }
 }

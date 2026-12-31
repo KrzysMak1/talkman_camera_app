@@ -388,6 +388,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     private float focus_camera_x;
     private float focus_camera_y;
     private long focus_complete_time = -1;
+    private volatile long unconfirmed_shot_time = -1; // a photo taken without confirmed focus
     private long focus_started_time = -1;
     private int focus_success = FOCUS_DONE;
     private static final int FOCUS_WAITING = 0;
@@ -6902,6 +6903,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                         ensureFlashCorrect(); // need to call this in case user takes picture before startup focus completes!
                         if( lumia_refocus && !success && !((MainActivity)getContext()).isWindowsCameraUi() )
                             showToast(null, "Nie udało się potwierdzić ostrości. Ustabilizuj telefon i wybierz wyraźny szczegół.", false);
+                        if( !success )
+                            noteUnconfirmedShot();
                         prepareAutoFocusPhoto();
                         takePhotoWhenFocused(continuous_fast_burst);
                     }
@@ -7558,6 +7561,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 if( MyDebug.LOG )
                     Log.d(TAG, "set focus_success to " + focus_success);
                 this.focus_complete_time = -1;
+                this.unconfirmed_shot_time = -1;
                 this.successfully_focused = false;
                 camera_controller.autoFocus(autoFocusCallback, false);
                 count_cameraAutoFocus++;
@@ -7704,6 +7708,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 net.sourceforge.opencamera.LumiaControls.rearStillAutoMode(camera_controller.getCameraId()) &&
                 !((MainActivity)getContext()).isWindowsCameraUi() )
                 showToast(null, "Nie udało się potwierdzić ostrości. Ustabilizuj telefon i wybierz wyraźny szczegół.", false);
+            if( !cancelled && !success )
+                noteUnconfirmedShot();
             prepareAutoFocusPhoto();
             takePhotoWhenFocused(false);
         }
@@ -9968,7 +9974,15 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
 
     public boolean isFocusRecentFailure() {
-        return focus_success == FOCUS_FAILED;
+        return focus_success == FOCUS_FAILED || ( unconfirmed_shot_time != -1
+                && System.currentTimeMillis() - unconfirmed_shot_time < 1000 );
+    }
+
+    /** The photo is taken although focus failed: keep the failed indicator for its second, although taking
+     *  the photo clears focus_success at once.
+     */
+    private void noteUnconfirmedShot() {
+        unconfirmed_shot_time = focus_complete_time = System.currentTimeMillis();
     }
 
     /** Whether we can skip the autofocus before taking a photo.

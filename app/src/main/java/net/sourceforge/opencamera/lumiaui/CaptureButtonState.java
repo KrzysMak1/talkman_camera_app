@@ -89,6 +89,12 @@ public final class CaptureButtonState {
         pointerTransitionMs = interaction == Interaction.DISABLED ? IMMEDIATE_MS : THEME_TIMING;
     }
 
+    /** Windows dims the shutter while it cannot take another photo. A running capture or timer keeps the
+     *  button, so that it can be cancelled. */
+    public static boolean enabled(boolean ready, boolean capturing, boolean saveQueueFull) {
+        return ready && (capturing || !saveQueueFull);
+    }
+
     public static CaptureButtonState of(Mode mode, Interaction interaction) {
         return new CaptureButtonState(mode, interaction);
     }

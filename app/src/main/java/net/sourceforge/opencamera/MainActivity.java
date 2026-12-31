@@ -1307,6 +1307,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             debug_time = System.currentTimeMillis();
         }
         super.onResume();
+        LumiaLockedSession.follow(this); // over the lock screen only this session's media can be viewed
         if(preview!=null && preview.usingCamera2API()!=applicationInterface.useCamera2()) {
             restartOpenCamera();return;
         }
@@ -4033,11 +4034,6 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         String action = intent != null ? intent.getAction() : null;
         boolean secure = MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE.equals(action) ||
                 MediaStore.ACTION_IMAGE_CAPTURE_SECURE.equals(action);
-        // Windows: over the lock screen only the photos of this camera session can be viewed
-        if( secure && LumiaLivingViewerActivity.secureSessionStartMs == 0 )
-            LumiaLivingViewerActivity.secureSessionStartMs = System.currentTimeMillis();
-        else if( !secure )
-            LumiaLivingViewerActivity.secureSessionStartMs = 0;
         return secure;
     }
 
@@ -4426,6 +4422,8 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         if( MyDebug.LOG )
             Log.d(TAG, "imageQueueChanged");
         applicationInterface.getDrawPreview().setImageQueueFull( !applicationInterface.canTakeNewPhoto() );
+        if( cameraPageOverlay != null )
+            cameraPageOverlay.queueChanged(); // the Windows shutter dims while the queue is full
 
         if( preview.isPreviewPaused() && applicationInterface.getImageSaver().getNRealImagesToSave() == 0 ) {
             // if the preview is paused, then once images are saved we can show the share/trash buttons

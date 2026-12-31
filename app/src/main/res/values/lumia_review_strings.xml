@@ -42,4 +42,9 @@
     <string name="lumia_viewer_info_folder">Folder</string>
     <string name="lumia_viewer_info_camera">Camera</string>
     <string name="lumia_viewer_info_exposure">Exposure</string>
+    <string name="lumia_viewer_unlock_first">Unlock your phone first.</string>
+    <string name="lumia_viewer_delete_rich">All Rich Capture versions of this photo are deleted too.</string>
+    <string name="lumia_viewer_delete_raw">There is also a RAW (DNG) file of this photo.</string>
+    <string name="lumia_viewer_delete_photo_only">Delete photo only</string>
+    <string name="lumia_viewer_delete_photo_raw">Delete photo and RAW</string>
 </resources>
