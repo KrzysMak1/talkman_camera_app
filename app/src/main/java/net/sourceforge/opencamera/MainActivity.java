@@ -6113,7 +6113,9 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
                 toast_string += "\nISO: " + iso_value;
                 if( preview.supportsExposureTime() ) {
                     long exposure_time_value = applicationInterface.getExposureTimePref();
-                    toast_string += " " + preview.getExposureTimeString(exposure_time_value);
+                    // 0 is the Auto shutter of a manual ISO (winpro)
+                    if( exposure_time_value > 0 )
+                        toast_string += " " + preview.getExposureTimeString(exposure_time_value);
                 }
                 simple = false;
             }

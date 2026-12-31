@@ -2169,7 +2169,7 @@ public class ImageSaver extends Thread {
         File tmp=File.createTempFile(".arc-", ".jpg", file.getParentFile());
         try {
             try (FileOutputStream stream=new FileOutputStream(tmp)) {
-                stream.write(LumiaExifIso.apply(rendered));
+                stream.write(LumiaExifIso.apply(rendered, LumiaWindowsArc.winExif()));
             }
             ExifHandler.updateExif(ctx, request, tmp, null);
             try (java.io.RandomAccessFile f=new java.io.RandomAccessFile(tmp,"rw")) {
@@ -2277,7 +2277,7 @@ public class ImageSaver extends Thread {
         try {
         data = background ? data.clone() : LumiaWindowsArc.process(main_activity, data);
         // Lumia: EXIF ISO rounded to the standard 1/3-stop value like Windows (in place, before the Living Image package)
-        data = LumiaExifIso.apply(data);
+        data = LumiaExifIso.apply(data, LumiaWindowsArc.winExif());
         // Lumia Living Image: the second before the shutter, packaged like the Windows Lumia Camera
         data = LumiaLivingImage.attach(main_activity, data, lumia_living, LumiaWindowsArc.richCaptureActive);
 

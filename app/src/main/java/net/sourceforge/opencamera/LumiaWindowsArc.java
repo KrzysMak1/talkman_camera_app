@@ -178,7 +178,7 @@ public final class LumiaWindowsArc {
         int exifFlash = -1;
         int zslFrame;
         long zslWallMs, zslDeltaNs;
-        Integer zslEv, zslWb;
+        Integer zslEv, captureWb;
         long exposureNs;
         int sensitivity;
         float[] lensShading;
@@ -258,7 +258,7 @@ public final class LumiaWindowsArc {
         long sensorNow = realtime ? android.os.SystemClock.elapsedRealtimeNanos() : System.nanoTime();
         p.zslWallMs = System.currentTimeMillis() - (sensorNow - ns) / 1_000_000L;
         p.zslEv = result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION);
-        p.zslWb = result.get(CaptureResult.CONTROL_AWB_MODE);
+        p.captureWb = result.get(CaptureResult.CONTROL_AWB_MODE);
         synchronized (lock) {
             close(packets.put(s, p));
             lock.notifyAll();
@@ -394,6 +394,7 @@ public final class LumiaWindowsArc {
             p.rawNs = ts;
             if (arcFaceAvailable && ts > 0 && ts == image.getTimestamp()) p.face = faceOf(result, camera, w, h, ts);
             if (ts == image.getTimestamp()) {
+                if (winExif()) p.captureWb = result.get(CaptureResult.CONTROL_AWB_MODE);
                 p.exposureNs = exposure;
                 p.sensitivity = iso;
                 Integer shadingMode = result.getRequest().get(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE);
@@ -541,6 +542,25 @@ public final class LumiaWindowsArc {
         serviceMissingLogged = false;
     }
 
+    // NOT 1:1 with Windows. The asynchronous open probe may still be pending at restore.
+    private static volatile int stillFeatures = -1;
+    private static volatile boolean proProbed;
+
+    public static boolean winPro() {
+        if (!"talkman".equals(Build.DEVICE)) return false;
+        int bits = stillFeatures;
+        if (bits < 0 && !proProbed) { // called on the UI thread: at most one wait per process
+            proProbed = true;
+            bits = queryWindowsFeatures();
+        }
+        return bits >= 0 && (bits & (1 << 19)) != 0;
+    }
+
+    static boolean winExif() {
+        int bits = stillFeatures;
+        return bits >= 0 && (bits & (1 << 18)) != 0;
+    }
+
     private static int queryWindowsFeatures() {
         try (LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET)) {
             connect(socket);
@@ -555,10 +575,11 @@ public final class LumiaWindowsArc {
             ByteBuffer r = ByteBuffer.wrap(reply).order(ByteOrder.LITTLE_ENDIAN);
             if (r.getInt(0) != 0x43524154 || r.getInt(4) != 6 || r.getInt(8) != seq
                     || r.getInt(12) != 0) return 0;
+            stillFeatures = (r.getInt(24) & 0xc00) << 8;
             // Width was reserved in v6. Legacy daemons return zero there.
             return (r.getInt(16) == 1 ? 1 : 0) | ((r.getInt(20) & ARC_V6_WIDTH_MASK) << 1)
                     | ((r.getInt(24) & 255) << 8)
-                    | ((r.getInt(24) & 0x300) << 8); // FEATURE_ARC_FACE, FEATURE_RICH_ON
+                    | ((r.getInt(24) & 0xf00) << 8);
         } catch (Exception e) {
             return 0;
         }
@@ -863,14 +884,14 @@ public final class LumiaWindowsArc {
             // FnF contains an ambient reference and the flashed still at index 1.
             int flash = mode == 2 ? frames[1].exifFlash : ref.exifFlash;
             byte[] result = encodeWindow(context, out, ref.width, ref.height, win, jw, jh, 0,
-                    baseJpeg, source, rotated ? ref.orientation : 0, flash, fast, s, what);
+                    baseJpeg, source, rotated ? ref.orientation : 0, flash, fast, s, what, multiExif(ref));
             if (artistic) {
                 byte[] art = null;
                 try {
                     long size = Os.fstat(out).st_size;
                     if (size == 2L * outBytes) {
                         art = encodeWindow(context, out, ref.width, ref.height, win, jw, jh, outBytes,
-                                baseJpeg, source, rotated ? ref.orientation : 0, flash, fast, s, "Artistic");
+                                baseJpeg, source, rotated ? ref.orientation : 0, flash, fast, s, "Artistic", multiExif(ref));
                     } else Log.i(TAG, "HDR_ARTISTIC capture=" + s + " none (service returned Natural only)");
                 } catch (Exception e) {
                     Log.w(TAG, "HDR_ARTISTIC_FALLBACK capture=" + s + " Natural only " + e);
@@ -891,12 +912,14 @@ public final class LumiaWindowsArc {
         }
     }
 
-    private static byte[] encodeWindow(Context context, FileDescriptor out, int width, int height,
-                                       Rect win, int tw, int th, long offset, byte[] baseJpeg,
-                                       ExifInterface source, int rotation, int flash, String fast, long capture,
-                                       String render) throws Exception {
-        return encodeWindow(context, out, width, height, win, tw, th, offset, baseJpeg, source,
-                rotation, flash, fast, capture, render, null);
+    // Keep multi-frame exposure/flash attribution unchanged. Only the crop and
+    // illuminant come from the reference used to construct the output window.
+    private static Packet multiExif(Packet ref) {
+        if (!winExif()) return null;
+        Packet tags = new Packet();
+        tags.zoom = ref.zoom;
+        tags.captureWb = ref.captureWb;
+        return tags;
     }
 
     private static byte[] encodeWindow(Context context, FileDescriptor out, int width, int height,
@@ -944,6 +967,7 @@ public final class LumiaWindowsArc {
         long started = stageStart(fast);
         long exposureNs = singleRaw != null ? singleRaw.exposureNs : 0;
         int sensitivity = singleRaw != null ? singleRaw.sensitivity : 0;
+        if (winExif()) sensitivity = LumiaExifIso.round(sensitivity, true);
         if (source != null) {
             try {
                 zslExif(source, singleRaw);
@@ -1474,6 +1498,27 @@ public final class LumiaWindowsArc {
     private static byte[] jpegFor(YuvImage yuv, Rect win, int tw, int th, String fast,
                                   long capture, String render, boolean cubicZoom) throws Exception {
         long started = stageStart(fast);
+        // C18: like the Windows ARC scaler, resize before the only JPEG encode.
+        // NOT 1:1 with Windows: bilinear planes, not the Windows scaler itself.
+        if (!cubicZoom && flag("persist.debug.lumia.arc_onejpeg")
+                && LumiaArcPlaneScale.eligible(yuv.getWidth(), yuv.getHeight(),
+                        win.left, win.top, win.width(), win.height(), tw, th)) {
+            try {
+                byte[] scaled = LumiaArcPlaneScale.nv21(yuv.getYuvData(), yuv.getWidth(), yuv.getHeight(),
+                        win.left, win.top, win.width(), win.height(), tw, th);
+                stage(started, capture, render, "plane_scale");
+                started = stageStart(fast);
+                ByteArrayOutputStream once = new ByteArrayOutputStream(8 << 20);
+                if (new YuvImage(scaled, ImageFormat.NV21, tw, th, null)
+                        .compressToJpeg(new Rect(0, 0, tw, th), 95, once)) {
+                    stage(started, capture, render, "yuv_jpeg_once");
+                    return once.toByteArray();
+                }
+            } catch (Exception | OutOfMemoryError e) {
+                Log.w(TAG, "ARC_APP_ONEJPEG_FALLBACK capture=" + capture + " render=" + render, e);
+            }
+            started = stageStart(fast);
+        }
         // Even NV21 crops cannot be rounded by YuvImage into an unscaled window.
         boolean compact = "2".equals(fast) && "ARC".equals(render)
                 && ((win.left | win.top | win.width() | win.height()) & 1) == 0
@@ -1774,7 +1819,9 @@ public final class LumiaWindowsArc {
 
     // ET, ISO, APEX and flash are written by LumiaArcJpeg from this same packet.
     private static void zslExif(ExifInterface donor, Packet p) {
-        if (p == null || p.zslFrame == 0) return;
+        if (p == null) return;
+        LumiaArcJpeg.captureTags(donor, winExif(), p.zoom, p.captureWb);
+        if (p.zslFrame == 0) return;
         String date = new java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US)
                 .format(new java.util.Date(p.zslWallMs));
         String sub = String.format(java.util.Locale.US, "%03d", p.zslWallMs % 1000);
@@ -1786,8 +1833,8 @@ public final class LumiaWindowsArc {
         donor.setAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, sub);
         donor.setAttribute(ExifInterface.TAG_EXPOSURE_BIAS_VALUE, p.zslEv == null ? null
                 : Math.round(p.zslEv * aeStepSixths) + "/6");
-        donor.setAttribute(ExifInterface.TAG_WHITE_BALANCE, p.zslWb == null ? null
-                : p.zslWb == CaptureResult.CONTROL_AWB_MODE_AUTO ? "0" : "1");
+        donor.setAttribute(ExifInterface.TAG_WHITE_BALANCE, p.captureWb == null ? null
+                : p.captureWb == CaptureResult.CONTROL_AWB_MODE_AUTO ? "0" : "1");
     }
 
     /** All EXIF tags of the original JPEG on the Windows JPEG; orientation set

@@ -538,7 +538,7 @@ public class CameraController2 extends CameraController {
                 && !zslStandard && !onceSession && burst_type == BurstType.BURSTTYPE_NONE
                 && !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive
                 && lumia_fnf_request == null && !net.sourceforge.opencamera.LumiaLivingImage.wanted
-                && !camera_settings.has_iso && "flash_off".equals(camera_settings.flash_value)
+                && !camera_settings.has_iso && !hasProExposure() && "flash_off".equals(camera_settings.flash_value)
                 && imageReader != null && imageReaderRaw != null && raw_todo && picture_cb != null;
     }
 
@@ -697,6 +697,41 @@ public class CameraController2 extends CameraController {
     private RggbChannelVector capture_result_white_balance_rggb;
     private boolean capture_result_has_iso;
     private int capture_result_iso;
+
+    // NOT 1:1 with Windows. Keep a coherent preview sample, never the previous
+    // manual still. A new camera or mode must meter again before its first shot.
+    private volatile ProExposure proExposure;
+    private volatile CaptureResult proMeter;
+    private volatile int pro_meter_waits;
+
+    public void setProExposure(ProExposure selection) {
+        proExposure = selection;
+        proMeter = null;
+    }
+
+    public boolean hasProExposure() {
+        return proExposure != null;
+    }
+
+    private ProExposure meteredExposure() {
+        ProExposure selection = proExposure;
+        CaptureResult result = proMeter;
+        if (selection == null || result == null) return null;
+        Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+        Long time = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+        return iso == null || time == null ? null : selection.solve(iso, time);
+    }
+
+    private static void applyProExposure(CaptureRequest.Builder builder, ProExposure shot) {
+        if (shot == null) return;
+        builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF);
+        builder.set(CaptureRequest.SENSOR_SENSITIVITY, shot.iso);
+        builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, shot.time);
+        Long frame = builder.get(CaptureRequest.SENSOR_FRAME_DURATION);
+        if (frame == null || frame < shot.time) builder.set(CaptureRequest.SENSOR_FRAME_DURATION, shot.time);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            builder.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
+    }
     private boolean capture_result_has_exposure_time;
     private long capture_result_exposure_time;
     private boolean capture_result_has_frame_duration;
@@ -1532,7 +1567,7 @@ public class CameraController2 extends CameraController {
         return ZslHistory.reject(previewIsVideoMode, !zslStandard,
                 burst_type != BurstType.BURSTTYPE_NONE || lumia_auto_hdr_capture,
                 !"flash_off".equals(camera_settings.flash_value) || fake_precapture_torch_performed,
-                camera_settings.has_iso || camera_settings.white_balance == CameraMetadata.CONTROL_AWB_MODE_OFF
+                camera_settings.has_iso || hasProExposure() || camera_settings.white_balance == CameraMetadata.CONTROL_AWB_MODE_OFF
                     || (camera_settings.has_af_mode && camera_settings.af_mode == CameraMetadata.CONTROL_AF_MODE_OFF),
                 camera_settings.ae_lock,
                 current_zoom_value != zoom_value_1x || (camera_settings.has_control_zoom_ratio
@@ -2082,7 +2117,7 @@ public class CameraController2 extends CameraController {
         synchronized (background_camera_lock) {
             if (!hasCaptureSession() || !lumia_order_fnf || !LumiaWindowsArc.fnfActive
                     || !raw_todo || imageReaderRaw == null || !supports_exposure_time
-                    || camera_settings.has_iso || lumia_ambient_exposure <= 0 || lumia_ambient_iso <= 0
+                    || camera_settings.has_iso || hasProExposure() || lumia_ambient_exposure <= 0 || lumia_ambient_iso <= 0
                     || burst_type != BurstType.BURSTTYPE_NONE || sessionType != SessionType.SESSIONTYPE_NORMAL)
                 return false;
             try {
@@ -5327,7 +5362,7 @@ public class CameraController2 extends CameraController {
                 && !LumiaWindowsArc.richCaptureActive && !LumiaWindowsArc.fnfActive
                 && !LumiaWindowsArc.hdrSelector() && !LumiaWindowsArc.lowLightFusion()
                 && picture_width==4992 && picture_height==3744 && getJpegQuality()==95
-                && "flash_off".equals(camera_settings.flash_value) && !camera_settings.has_iso
+                && "flash_off".equals(camera_settings.flash_value) && !camera_settings.has_iso && !hasProExposure()
                 && current_zoom_value==zoom_value_1x;
         if (onceSession) Log.i(TAG,"RE16_JPEG_ONCE session=hal");
         if( want_raw && raw_size != null && !previewIsVideoMode && !onceSession ) {
@@ -6021,7 +6056,7 @@ public class CameraController2 extends CameraController {
         }
         else if( burst_type != BurstType.BURSTTYPE_NONE )
             use_fake_precapture_mode = true;
-        else if( camera_settings.has_iso )
+        else if( camera_settings.has_iso || hasProExposure() )
             use_fake_precapture_mode = true;
         else {
             use_fake_precapture_mode = use_fake_precapture;
@@ -6737,7 +6772,7 @@ public class CameraController2 extends CameraController {
                 && sessionType == SessionType.SESSIONTYPE_NORMAL && !zslStandard
                 && burst_type == BurstType.BURSTTYPE_NONE && !LumiaWindowsArc.richCaptureActive
                 && !LumiaWindowsArc.fnfActive && !net.sourceforge.opencamera.LumiaLivingImage.wanted
-                && !camera_settings.has_iso && "flash_off".equals(camera_settings.flash_value)));
+                && !camera_settings.has_iso && !hasProExposure() && "flash_off".equals(camera_settings.flash_value)));
 
         if( sessionType == SessionType.SESSIONTYPE_EXTENSION ) {
             // check parameters are compatible with extension sessions
@@ -6918,6 +6953,7 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "previewBuilder: " + previewBuilder);
                         }
                         clearCoherentPreviewExposure();
+                        proMeter = null;
                         captureSession = session;
                         extensionSession = eSession;
                         lumiaSession = target;
@@ -8002,10 +8038,27 @@ public class CameraController2 extends CameraController {
             LumiaWindowsArc.logScene(cameraIdS, camera_settings.flash_value,
                     capture_result_has_iso ? capture_result_iso : -1,
                     capture_result_has_exposure_time ? capture_result_exposure_time : -1);
+        ProExposure shot = meteredExposure();
+        if (hasProExposure() && shot == null) {
+            final PictureCallback waiting = picture_cb;
+            if (waiting != null && camera != null && pro_meter_waits++ < 20) {
+                // just opened or just changed: wait up to 1 s for the first metered preview frame
+                new Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                    if (picture_cb == waiting) takePictureAfterPrecapture();
+                }, 50);
+                return;
+            }
+            pro_meter_waits = 0;
+            ErrorCallback error;
+            synchronized (background_camera_lock) { error = failPictureNoSession(); }
+            if (error != null) error.onError();
+            return;
+        }
+        pro_meter_waits = 0;
         boolean selector = talkman && LumiaWindowsArc.hdrSelector();
         boolean llf = talkman && "0".equals(cameraIdS) && LumiaWindowsArc.lowLightFusion();
         boolean allowAuto = (selector || llf) && lumia_skip_auto_flash && !use_fake_precapture_mode;
-        if( !previewIsVideoMode && burst_type == BurstType.BURSTTYPE_NONE && LumiaWindowsArc.richCaptureActive &&
+        if( shot == null && !previewIsVideoMode && burst_type == BurstType.BURSTTYPE_NONE && LumiaWindowsArc.richCaptureActive &&
                 imageReaderRaw != null && raw_todo && sessionType == SessionType.SESSIONTYPE_NORMAL && !camera_settings.has_iso &&
                 !(use_fake_precapture_mode && fake_precapture_torch_performed)
                 && (camera_settings.flash_value.equals("flash_off") || allowAuto) ) {
@@ -8045,14 +8098,14 @@ public class CameraController2 extends CameraController {
         if( !previewIsVideoMode ) {
             // special burst modes not supported for photo snapshots when recording video
             if( burst_type == BurstType.BURSTTYPE_EXPO || burst_type == BurstType.BURSTTYPE_FOCUS ) {
-                takePictureBurstBracketing();
+                takePictureBurstBracketing(shot);
                 if( MyDebug.LOG ) {
                     Log.d(TAG, "takePictureAfterPrecapture() took: " + (System.currentTimeMillis() - debug_time));
                 }
                 return;
             }
             else if( burst_type == BurstType.BURSTTYPE_NORMAL || burst_type == BurstType.BURSTTYPE_CONTINUOUS ) {
-                takePictureBurst(false);
+                takePictureBurst(false, shot);
                 if( MyDebug.LOG ) {
                     Log.d(TAG, "takePictureAfterPrecapture() took: " + (System.currentTimeMillis() - debug_time));
                 }
@@ -8087,12 +8140,13 @@ public class CameraController2 extends CameraController {
                 }
                 // important to use TEMPLATE_MANUAL for manual exposure: this fixes bug on Pixel 6 Pro where manual exposure is ignored when longer than the
                 // preview exposure time (oddly Galaxy S10e has the same bug since Android 11, but that isn't fixed with using TEMPLATE_MANUAL)
-                stillBuilder = camera.createCaptureRequest(previewIsVideoMode ? CameraDevice.TEMPLATE_VIDEO_SNAPSHOT : camera_settings.has_iso ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
+                stillBuilder = camera.createCaptureRequest(previewIsVideoMode ? CameraDevice.TEMPLATE_VIDEO_SNAPSHOT
+                        : camera_settings.has_iso || shot != null ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
                 stillBuilder.setTag(new RequestTagObject(RequestTagType.CAPTURE));
                 camera_settings.setupBuilder(stillBuilder, true);
                 boolean fastStill = windowsFastStill && !previewIsVideoMode
                         && sessionType == SessionType.SESSIONTYPE_NORMAL
-                        && burst_type == BurstType.BURSTTYPE_NONE && !camera_settings.has_iso;
+                        && burst_type == BurstType.BURSTTYPE_NONE && !camera_settings.has_iso && shot == null;
                 boolean fastAuto = fastStill && lumia_skip_auto_flash && !use_fake_precapture_mode
                         && "flash_auto".equals(camera_settings.flash_value);
                 if (fastAuto) {
@@ -8138,6 +8192,7 @@ public class CameraController2 extends CameraController {
                     stillBuilder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
                     Log.i(TAG, "RE16_REAR_STILL_REQUEST_APP flash=" + camera_settings.flash_value);
                 }
+                applyProExposure(stillBuilder, shot);
                 if (zslSelected != null && zslVeto() == null && !lumiaFreshFlashStill) {
                     // This opt-in replaces the arcstill veto for this request only.
                     stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, true);
@@ -8166,7 +8221,7 @@ public class CameraController2 extends CameraController {
 
                 lumia_fnf_request = null;
                 if( !lumia_order_fnf && net.sourceforge.opencamera.LumiaWindowsArc.fnfActive && !previewIsVideoMode && imageReaderRaw != null && raw_todo &&
-                        sessionType != SessionType.SESSIONTYPE_EXTENSION && !camera_settings.has_iso &&
+                        sessionType != SessionType.SESSIONTYPE_EXTENSION && !camera_settings.has_iso && shot == null &&
                         !(use_fake_precapture_mode && fake_precapture_torch_performed) &&
                         ( camera_settings.flash_value.equals("flash_on") || ( camera_settings.flash_value.equals("flash_auto") && is_flash_required ) ) ) {
                     // Windows FnF reference frame: flash off at the ambient AE of the preview
@@ -8419,7 +8474,7 @@ public class CameraController2 extends CameraController {
         if( fd == null || fd < et ) b.set(CaptureRequest.SENSOR_FRAME_DURATION, et);
     }
 
-    private void takePictureBurstBracketing() {
+    private void takePictureBurstBracketing(ProExposure shot) {
         if( MyDebug.LOG )
             Log.d(TAG, "takePictureBurstBracketing");
         if( burst_type != BurstType.BURSTTYPE_EXPO && burst_type != BurstType.BURSTTYPE_FOCUS ) {
@@ -8444,7 +8499,7 @@ public class CameraController2 extends CameraController {
                 }
                 int n_dummy_requests = 0;
 
-                CaptureRequest.Builder stillBuilder = camera.createCaptureRequest((burst_type == BurstType.BURSTTYPE_EXPO || camera_settings.has_iso) ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
+                CaptureRequest.Builder stillBuilder = camera.createCaptureRequest((burst_type == BurstType.BURSTTYPE_EXPO || camera_settings.has_iso || shot != null) ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
                 // Needs to be TEMPLATE_MANUAL! Otherwise first image in burst may come out incorrectly (on Pixel 6 Pro,
                 // the first image incorrectly had HDR+ applied, which we don't want here). Also problem on Pixel 6 Pro
                 // where manual exposure is ignored when longer than the preview exposure.
@@ -8496,13 +8551,13 @@ public class CameraController2 extends CameraController {
                 }
                 else {
                     // set ISO
-                    int iso = 800;
+                    int iso = shot != null ? shot.iso : 800;
                     // obtain current ISO/etc settings from the capture result - but if we're in manual ISO mode,
                     // might as well use the settings the user has actually requested (also useful for workaround for
                     // OnePlus 3T bug where the reported ISO and exposure_time are wrong in dark scenes)
                     if( camera_settings.has_iso )
                         iso = camera_settings.iso;
-                    else if( capture_result_has_iso )
+                    else if( shot == null && capture_result_has_iso )
                         iso = capture_result_iso;
                     // see https://sourceforge.net/p/opencamera/tickets/321/ - some devices may have auto ISO that's
                     // outside of the allowed manual iso range!
@@ -8515,12 +8570,13 @@ public class CameraController2 extends CameraController {
                 else
                     stillBuilder.set(CaptureRequest.SENSOR_FRAME_DURATION, 1000000000L/30);
 
-                long base_exposure_time = 1000000000L/30;
+                long base_exposure_time = shot != null ? shot.time : 1000000000L/30;
                 if( camera_settings.has_iso )
                     base_exposure_time = camera_settings.exposure_time;
-                else if( capture_result_has_exposure_time )
+                else if( shot == null && capture_result_has_exposure_time )
                     base_exposure_time = capture_result_exposure_time;
 
+                applyProExposure(stillBuilder, shot);
                 int n_half_images = expo_bracketing_n_images/2;
                 final double scale = Math.pow(2.0, expo_bracketing_stops/(double)n_half_images);
 
@@ -8570,7 +8626,7 @@ public class CameraController2 extends CameraController {
                 // Windows Nips3A HDR bracket of this scene (reference, darker, lighter): exact exposure and ISO per frame
                 LumiaWindowsArc.BracketFrame[] strictPlan = lumia_capture_plan;
                 boolean strict = "talkman".equals(Build.DEVICE) && LumiaWindowsArc.hdrSelector();
-                if (lumia_hdr && strict && !lumia_auto_hdr_capture && !camera_settings.has_iso
+                if (shot == null && lumia_hdr && strict && !lumia_auto_hdr_capture && !camera_settings.has_iso
                         && camera_settings.flash_value.equals("flash_off")) {
                     LumiaWindowsArc.CapturePlan forced = LumiaWindowsArc.capturePlan(this, "1".equals(cameraIdS) ? 1 : 0, 3);
                     if (forced != null && fitsLumiaPlan(forced)) strictPlan = forced.frames;
@@ -8581,7 +8637,7 @@ public class CameraController2 extends CameraController {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                         stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
                 }
-                final LumiaWindowsArc.BracketFrame[] lumia_plan = strict ? strictPlan
+                final LumiaWindowsArc.BracketFrame[] lumia_plan = shot != null ? null : strict ? strictPlan
                         : lumia_hdr && supports_exposure_time && iso_range != null
                         ? (lumia_auto_hdr_capture ? LumiaWindowsArc.takeAutoPlan() : LumiaWindowsArc.hdrPlan(cameraIdS)) : null;
                 // darker images
@@ -8604,7 +8660,9 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "    this_scale: " + this_scale);
                             Log.d(TAG, "    exposure_time: " + exposure_time);
                         }
-                        if( lumia_plan != null ) lumiaPlanFrame(stillBuilder, lumia_plan[1], iso_range);
+                        if (shot != null && shot.fixedTime)
+                            stillBuilder.set(CaptureRequest.SENSOR_SENSITIVITY, shot.bracketIso(1.0 / this_scale));
+                        else if( lumia_plan != null ) lumiaPlanFrame(stillBuilder, lumia_plan[1], iso_range);
                         else stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure_time);
                         stillBuilder.setTag(new RequestTagObject(RequestTagType.CAPTURE_BURST_IN_PROGRESS));
                         requests.add( stillBuilder.build() );
@@ -8614,7 +8672,8 @@ public class CameraController2 extends CameraController {
                 // base image
                 if( MyDebug.LOG )
                     Log.d(TAG, "add burst request for base image");
-                if( lumia_plan != null ) lumiaPlanFrame(stillBuilder, lumia_plan[0], iso_range);
+                if (shot != null) applyProExposure(stillBuilder, shot);
+                else if( lumia_plan != null ) lumiaPlanFrame(stillBuilder, lumia_plan[0], iso_range);
                 else stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, base_exposure_time);
                 stillBuilder.setTag(new RequestTagObject(RequestTagType.CAPTURE_BURST_IN_PROGRESS));
                 requests.add( stillBuilder.build() );
@@ -8639,7 +8698,9 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "    this_scale: " + this_scale);
                             Log.d(TAG, "    exposure_time: " + exposure_time);
                         }
-                        if( lumia_plan != null ) lumiaPlanFrame(stillBuilder, lumia_plan[2], iso_range);
+                        if (shot != null && shot.fixedTime)
+                            stillBuilder.set(CaptureRequest.SENSOR_SENSITIVITY, shot.bracketIso(this_scale));
+                        else if( lumia_plan != null ) lumiaPlanFrame(stillBuilder, lumia_plan[2], iso_range);
                         else stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure_time);
                         if( i == n_half_images - 1 ) {
                             // RequestTagType.CAPTURE should only be set for the last request, otherwise we'll may do things like turning
@@ -8662,6 +8723,7 @@ public class CameraController2 extends CameraController {
                 }
                 else {
                     // BURSTTYPE_FOCUS
+                    applyProExposure(stillBuilder, shot);
                     if( MyDebug.LOG )
                         Log.d(TAG, "focus bracketing");
 
@@ -8906,7 +8968,7 @@ public class CameraController2 extends CameraController {
                             handler.postDelayed(this, continuous_burst_rate_ms);
                         }
                         else {
-                            takePictureBurst(true);
+                            takePictureBurst(true, meteredExposure());
                         }
                     }
                 }, continuous_burst_rate_ms);
@@ -8963,7 +9025,7 @@ public class CameraController2 extends CameraController {
         }
     }
 
-    private void takePictureBurst(boolean continuing_fast_burst) {
+    private void takePictureBurst(boolean continuing_fast_burst, ProExposure shot) {
         if( MyDebug.LOG )
             Log.d(TAG, "takePictureBurst");
         if( burst_type != BurstType.BURSTTYPE_NORMAL && burst_type != BurstType.BURSTTYPE_CONTINUOUS ) {
@@ -9004,7 +9066,8 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "imageReader surface: " + imageReader.getSurface().toString());
                 }
 
-                CaptureRequest.Builder stillBuilder = camera.createCaptureRequest(previewIsVideoMode ? CameraDevice.TEMPLATE_VIDEO_SNAPSHOT : camera_settings.has_iso ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
+                CaptureRequest.Builder stillBuilder = camera.createCaptureRequest(previewIsVideoMode ? CameraDevice.TEMPLATE_VIDEO_SNAPSHOT
+                        : camera_settings.has_iso || shot != null ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
                 // N.B., takePictureBurst() not currently called if previewIsVideoMode==true, but have put this code here for possible future use.
                 // Important to use TEMPLATE_MANUAL for manual exposure: this fixes bug on Pixel 6 Pro where manual exposure is ignored when longer than the
                 // preview exposure time (e.g. for fast burst).
@@ -9150,6 +9213,7 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "n_burst: " + n_burst);
 
                 stillBuilder.setTag(new RequestTagObject(RequestTagType.CAPTURE_BURST_IN_PROGRESS));
+                applyProExposure(stillBuilder, shot);
                 request = stillBuilder.build();
                 stillBuilder.setTag(new RequestTagObject(RequestTagType.CAPTURE));
                 last_request = stillBuilder.build();
@@ -11332,6 +11396,13 @@ public class CameraController2 extends CameraController {
                                       net.sourceforge.opencamera.LumiaPrimaryArcIdentity exact) {
             if (exact != null) synchronized (background_camera_lock) {
                 if (!currentPrimaryOwner(exact) || captureSession != session) return;
+            }
+            if (hasProExposure() && session == captureSession
+                    && Integer.valueOf(CameraMetadata.CONTROL_CAPTURE_INTENT_PREVIEW).equals(
+                            request.get(CaptureRequest.CONTROL_CAPTURE_INTENT))
+                    && !Integer.valueOf(CameraMetadata.CONTROL_AE_MODE_OFF).equals(
+                            request.get(CaptureRequest.CONTROL_AE_MODE))) {
+                proMeter = result;
             }
             /*if( MyDebug.LOG )
                 Log.d(TAG, "processCompleted");*/

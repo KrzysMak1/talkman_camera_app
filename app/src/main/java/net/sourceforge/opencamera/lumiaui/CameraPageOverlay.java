@@ -28,6 +28,7 @@ import java.util.Map;
 
 import net.sourceforge.opencamera.LumiaControls;
 import net.sourceforge.opencamera.LumiaWindowsArc;
+import net.sourceforge.opencamera.cameracontroller.CameraController2;
 import net.sourceforge.opencamera.MainActivity;
 import net.sourceforge.opencamera.MyApplicationInterface;
 import net.sourceforge.opencamera.PreferenceKeys;
@@ -1464,6 +1465,12 @@ public final class CameraPageOverlay extends FrameLayout {
         }
         boolean bothManual = index != 0 && dialAppliedIndex != 0;
         boolean live = spec == ProDialSpec.EV || (bothManual && spec != ProDialSpec.WHITE_BALANCE);
+        // NOT 1:1 with Windows. Reapply a priority selection on release. The live
+        // setters would turn the repeating request into a fully manual exposure.
+        if ((spec == ProDialSpec.ISO || spec == ProDialSpec.SHUTTER_SPEED)
+                && dialCamera instanceof CameraController2 && ((CameraController2) dialCamera).hasProExposure()) {
+            live = false;
+        }
         if (!live && !commit) {
             return;
         }

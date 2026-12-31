@@ -5,6 +5,8 @@ import android.content.SharedPreferences;
 
 import net.sourceforge.opencamera.LumiaCameraApi;
 import net.sourceforge.opencamera.LumiaControls;
+import net.sourceforge.opencamera.LumiaWindowsArc;
+import net.sourceforge.opencamera.cameracontroller.ProExposure;
 import net.sourceforge.opencamera.PreferenceKeys;
 import net.sourceforge.opencamera.cameracontroller.CameraController;
 import net.sourceforge.opencamera.cameracontroller.CameraController2;
@@ -41,6 +43,9 @@ public final class ProCameraControls {
 
     /** Restore per-module choices before Preview runs its standard Camera2 parameter setup. */
     public static void prepareCamera2(Preview preview) {
+        if (preview.getCameraController() instanceof CameraController2) {
+            ((CameraController2) preview.getCameraController()).setProExposure(null);
+        }
         boolean parity = LumiaControls.camera2Controls();
         if (!supportsProMode(preview)
                 || !(parity || "windows".equals(LumiaControls.prefs().getString("lumia_ui", "windows")))) {
@@ -142,10 +147,10 @@ public final class ProCameraControls {
             }
             long shutter = preview.supportsExposureTime() ? shutterFromOption(option) : 0;
             if (preview.supportsExposureTime()) {
-                saveExposurePair(editor, exposurePair(iso, shutter, DEFAULT_METERED_ISO,
-                        CameraController.EXPOSURE_TIME_DEFAULT,
+                ProExposure priority = restoreExposure(editor, LumiaWindowsArc.winPro(), iso, shutter,
                         preview.getMinimumISO(), preview.getMaximumISO(),
-                        preview.getMinimumExposureTime(), preview.getMaximumExposureTime()));
+                        preview.getMinimumExposureTime(), preview.getMaximumExposureTime());
+                if (priority != null) ((CameraController2) camera).setProExposure(priority);
             } else {
                 editor.putString(PreferenceKeys.ISOPreferenceKey, iso == 0 ? AUTO : String.valueOf(
                         clamp(iso, preview.getMinimumISO(), preview.getMaximumISO())));
@@ -184,6 +189,21 @@ public final class ProCameraControls {
             }
         }
         editor.apply();
+    }
+
+    // NOT 1:1 with Windows. Never persist the partner solved for one frame.
+    static ProExposure restoreExposure(SharedPreferences.Editor editor, boolean enabled, int iso,
+                                       long shutter, int minIso, int maxIso, long minTime, long maxTime) {
+        ProExposure priority = ProExposure.select(enabled, iso, shutter, minIso, maxIso, minTime, maxTime);
+        if (priority != null) {
+            editor.putString(PreferenceKeys.ISOPreferenceKey,
+                    priority.iso == 0 ? AUTO : String.valueOf(priority.iso));
+            editor.putLong(PreferenceKeys.ExposureTimePreferenceKey, priority.time);
+        } else {
+            saveExposurePair(editor, exposurePair(iso, shutter, DEFAULT_METERED_ISO,
+                    CameraController.EXPOSURE_TIME_DEFAULT, minIso, maxIso, minTime, maxTime));
+        }
+        return priority;
     }
 
     private static void saveExposurePair(SharedPreferences.Editor editor, ExposurePair exposure) {

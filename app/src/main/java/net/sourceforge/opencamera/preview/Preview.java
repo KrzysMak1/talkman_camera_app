@@ -3028,7 +3028,12 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             // Windows video uses auto exposure so EV remains usable after shooting with manual ISO.
             boolean windows_video = is_video && using_android_l && getContext() instanceof MainActivity
                     && ((MainActivity) getContext()).isWindowsCameraUi();
-            if( windows_video || value.equals(CameraController.ISO_DEFAULT) ) {
+            // NOT 1:1 with Windows. Leave AE running to meter the Auto partner.
+            boolean priority = camera_controller instanceof CameraController2
+                    && ((CameraController2) camera_controller).hasProExposure();
+            // A stored Auto shutter without an active priority must not become the shortest exposure.
+            boolean auto_shutter = supports_exposure_time && applicationInterface.getExposureTimePref() == 0;
+            if( windows_video || priority || auto_shutter || value.equals(CameraController.ISO_DEFAULT) ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "setting auto iso");
                 camera_controller.setManualISO(false, 0);

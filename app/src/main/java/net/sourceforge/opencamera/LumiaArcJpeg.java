@@ -61,6 +61,22 @@ final class LumiaArcJpeg {
         }
     }
 
+    // NOT 1:1 with Windows. Use the RAW's selected zoom, including software
+    // crops, and its own AWB mode when the JPEG donor is a different frame.
+    static void captureTags(ExifInterface donor, boolean enabled, float zoom, Integer wb) {
+        if (!enabled) return;
+        if (zoom >= 1f && zoom <= 8f) {
+            int q16 = zoom <= 1.005f ? 0 : Math.round(zoom * 65536);
+            // AndroidX accepts a decimal string for this rational compatibility tag.
+            donor.setAttribute(ExifInterface.TAG_DIGITAL_ZOOM_RATIO, Double.toString(q16 / 65536.0));
+        }
+        if (wb != null) {
+            int preset = LumiaArcWord.windowsAwbMode(wb);
+            int source = preset == 1 ? 1 : preset == 2 ? 10 : preset == 3 ? 3 : preset == 4 ? 2 : 0;
+            donor.setAttribute(ExifInterface.TAG_LIGHT_SOURCE, Integer.toString(source));
+        }
+    }
+
     static void copyTags(ExifInterface src, ExifInterface dst, int rotation, int flash,
                          long exposureNs, int sensitivity) throws IllegalAccessException {
         for (Field field : ExifInterface.class.getFields()) {

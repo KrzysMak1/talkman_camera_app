@@ -16,16 +16,29 @@ public final class LumiaExifIso {
     static final int[] STANDARD = {50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600,
             2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800};
 
+    private static final int[] WINDOWS = {10, 12, 16, 20, 25, 32, 40, 50, 64, 80, 100, 125, 160, 200,
+            250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400,
+            8000, 10000, 12800, 16000};
+
     /** Nearest standard 1/3-stop ISO on a linear scale (ties: the lower value). */
     public static int round(int iso) {
+        return round(iso, false);
+    }
+
+    static int round(int iso, boolean windows) {
         if (iso <= 0) return iso;
-        int best = STANDARD[0];
-        for (int s : STANDARD) if (Math.abs(s - iso) < Math.abs(best - iso)) best = s;
+        int[] table = windows ? WINDOWS : STANDARD;
+        int best = table[0];
+        for (int s : table) if (Math.abs(s - iso) < Math.abs(best - iso)) best = s;
         return best;
     }
 
     /** Rounds EXIF PhotographicSensitivity (and ISOSpeed 0x8833 if present) in place; returns the same array. */
     public static byte[] apply(byte[] jpeg) {
+        return apply(jpeg, false);
+    }
+
+    static byte[] apply(byte[] jpeg, boolean windows) {
         try {
             int tiff = exifTiffOffset(jpeg);
             if (tiff < 0) return jpeg;
@@ -33,7 +46,7 @@ public final class LumiaExifIso {
             int ifd0 = u32(jpeg, tiff + 4, le);
             int exif = findPointer(jpeg, tiff, ifd0, 0x8769, le);
             if (exif <= 0) return jpeg;
-            patch(jpeg, tiff, exif, le);
+            patch(jpeg, tiff, exif, le, windows);
         } catch (RuntimeException e) {
             // malformed EXIF: leave the photo unchanged
         }
@@ -63,7 +76,7 @@ public final class LumiaExifIso {
         return -1;
     }
 
-    private static void patch(byte[] j, int tiff, int ifd, boolean le) {
+    private static void patch(byte[] j, int tiff, int ifd, boolean le, boolean windows) {
         int n = u16(j, tiff + ifd, le);
         for (int k = 0; k < n; k++) {
             int e = tiff + ifd + 2 + 12 * k;
@@ -74,10 +87,10 @@ public final class LumiaExifIso {
             if ((tag != 0x8827 && tag != 0x8833) || count != 1) continue;
             if (type == 3) { // SHORT, value in the entry
                 int v = u16(j, e + 8, le);
-                put16(j, e + 8, Math.min(65535, round(v)), le);
+                put16(j, e + 8, Math.min(65535, round(v, windows)), le);
             } else if (type == 4) { // LONG
                 int v = u32(j, e + 8, le);
-                put32(j, e + 8, round(v), le);
+                put32(j, e + 8, round(v, windows), le);
             }
         }
     }
