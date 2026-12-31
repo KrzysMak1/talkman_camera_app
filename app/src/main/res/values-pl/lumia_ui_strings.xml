@@ -184,4 +184,8 @@
     <string name="lumia_about_project_source">Kod źródłowy i autorzy projektu</string>
     <string name="lumia_about_version_unavailable">Wersja niedostępna</string>
     <string name="lumia_about_licence_unavailable">Tekst licencji niedostępny.</string>
+    <string name="lumia_settings_fastshot">Szybkie zdjęcie</string>
+    <string name="lumia_settings_fastshot_summary">Pomiń ponowne ostrzenie przy stabilnym AF i AE bez lampy</string>
+    <string name="lumia_settings_zsl">ZSL (Windows ARC)</string>
+    <string name="lumia_settings_zsl_summary">Standard · JPEG · 1× · bez lampy</string>
 </resources>

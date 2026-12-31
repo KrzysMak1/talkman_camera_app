@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.opencamera.lumiaui;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -28,6 +29,24 @@ final class WinSettingsModel {
                 ? Arrays.asList("8/30", "8/25", "8/24", "6/60", "6/30", "6/25", "6/24",
                         "5/60", "5/30", "5/25", "5/24")
                 : Arrays.asList("6/30", "6/25", "6/24", "5/30", "5/25", "5/24");
+    }
+
+    /** Flicker reduction choices: Auto first (the default of the port), then 50 and 60 Hz. Empty when the camera offers no frequency.
+     *  @param supported the engine's values, or null while no camera is open. */
+    static List<String> antibandingChoices(List<String> supported, String current) {
+        List<String> choices = new ArrayList<>();
+        for (String value : Arrays.asList("auto", "50hz", "60hz")) {
+            if (supported == null || supported.contains(value)) choices.add(value);
+        }
+        if (!choices.contains("50hz") && !choices.contains("60hz")) choices.clear();
+        // A value set in the classic interface stays visible.
+        else if ("off".equals(current)) choices.add(current);
+        return choices;
+    }
+
+    /** XAML ExponentialEase EasingMode=EaseOut Exponent=6, for a progress of 0..1. */
+    static float easeOut(float progress) {
+        return (float) (1 - (Math.exp(6 * (1 - progress)) - 1) / (Math.exp(6) - 1));
     }
 
     static String videoSelection(String quality, String fps) {

@@ -5,13 +5,10 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
@@ -50,13 +47,12 @@ public final class VideoTrimActivity extends Activity {
     private static final float TIME_MARGIN_X = 40; // VideoTrimPage.xaml PositionText and DurationText horizontal margin.
     private static final float TIME_MARGIN_Y = 10; // VideoTrimPage.xaml PositionText and DurationText vertical margin.
     private static final float TIME_SIZE = 15; // Default Windows TextBlock size for the timeline labels.
-    private static final float ACTION_HEIGHT = 48; // Compact AppBarButton fallback for the bottom action bar.
-    private static final float ACTION_ICON_SIZE = 20; // AppBarButton icon fallback.
-    private static final float ACTION_TEXT_SIZE = 12; // AppBarButton label fallback.
-    private static final float ACTION_PADDING = 12; // AppBarButton horizontal touch padding fallback.
-    private static final String ACCEPT = "\uE8FB"; // Segoe MDL2 Accept icon in VideoTrimPage.xaml.
-    private static final String REDO = "\uE7A6"; // Segoe MDL2 Redo icon in VideoTrimPage.xaml.
-    private static final int ACCENT = 0xFF3E65FF; // Lumia port accent for control feedback.
+    // Photos trim page (wp_ss_20261124_0067): save and cancel in a top bar, 48 epx high.
+    private static final float ACTION_HEIGHT = 48;
+    private static final float ACTION_WIDTH = 69;
+    private static final float ACTION_ICON_SIZE = 20;
+    private static final float ACTION_END_PADDING = 48; // where Windows shows "...", with nothing to offer here
+    private static final int ACTION_BAR = 0xFF1F1F1F;
     private static final int SAVING_SCRIM = 0x80000000; // SavingImageText.xaml black rectangle at 0.5 opacity.
     private static final float SAVING_SIZE = 42; // SavingImageText.xaml TextBlock FontSize and LineHeight.
 
@@ -69,7 +65,7 @@ public final class VideoTrimActivity extends Activity {
     private FrameLayout preview;
     private PlayButton play;
     private VideoTrimTimelineView timeline;
-    private LinearLayout save;
+    private View save;
     private TextView position;
     private TextView duration;
     private FrameLayout saving;
@@ -226,9 +222,16 @@ public final class VideoTrimActivity extends Activity {
 
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.END);
-        bar.addView(actions, new LinearLayout.LayoutParams(-1, px(ACTION_HEIGHT)));
-        save = action(actions, ACCEPT, R.string.lumia_trim_save, this::saveClip);
-        action(actions, REDO, R.string.win_NLNokiaCameraCaptureCropCancelButtonText, this::cancel);
+        actions.setBackgroundColor(ACTION_BAR);
+        actions.setPadding(0, 0, px(ACTION_END_PADDING), 0);
+        save = action(actions, WinIconView.Icon.SAVE, R.string.lumia_trim_save, this::saveClip);
+        action(actions, WinIconView.Icon.CLOSE, R.string.win_NLNokiaCameraCaptureCropCancelButtonText,
+                this::cancel);
+        if (remainingScreens) {
+            root.addView(actions, new FrameLayout.LayoutParams(-1, px(ACTION_HEIGHT), Gravity.TOP));
+        } else {
+            page.addView(actions, 0, new LinearLayout.LayoutParams(-1, px(ACTION_HEIGHT)));
+        }
 
         saving = new FrameLayout(this);
         saving.setBackgroundColor(SAVING_SCRIM);
@@ -268,26 +271,13 @@ public final class VideoTrimActivity extends Activity {
         return label;
     }
 
-    private LinearLayout action(LinearLayout row, String glyph, int label, Runnable callback) {
-        LinearLayout button = new LinearLayout(this);
-        button.setOrientation(LinearLayout.VERTICAL);
-        button.setGravity(Gravity.CENTER);
-        int padding = px(ACTION_PADDING);
-        button.setPadding(padding, 0, padding, 0);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(ACCENT), null,
-                new ColorDrawable(Color.WHITE)));
-        TextView icon = text(ACTION_ICON_SIZE, WinFonts.MDL2);
-        icon.setText(WinFonts.glyph(WinFonts.MDL2, glyph));
-        button.addView(icon);
-        TextView caption = text(ACTION_TEXT_SIZE, WinFonts.REGULAR);
-        caption.setText(label);
-        button.addView(caption);
+    private View action(LinearLayout row, WinIconView.Icon icon, int label, Runnable callback) {
+        WinIconView button = new WinIconView(this, icon, px(ACTION_ICON_SIZE));
         button.setContentDescription(getText(label));
-        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        button.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         button.setFocusable(true);
         button.setOnClickListener(v -> callback.run());
-        row.addView(button, new LinearLayout.LayoutParams(-2, -1));
+        row.addView(button, new LinearLayout.LayoutParams(px(ACTION_WIDTH), -1));
         return button;
     }
 

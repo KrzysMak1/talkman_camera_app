@@ -49,4 +49,21 @@ public class WinSettingsModelTest {
         assertNull(WinSettingsModel.pictureSize("16:9", "8", Collections.singletonList("640 480")));
         assertNull(WinSettingsModel.pictureSize("16:9", "old", Arrays.asList(sizes)));
     }
+
+    @Test public void flickerReductionFollowsTheEngine() {
+        assertEquals(java.util.Arrays.asList("auto", "50hz", "60hz"),
+                WinSettingsModel.antibandingChoices(null, "auto"));
+        assertEquals(java.util.Arrays.asList("auto", "50hz", "60hz", "off"), WinSettingsModel.antibandingChoices(
+                java.util.Arrays.asList("off", "50hz", "60hz", "auto"), "off"));
+        assertEquals(java.util.Arrays.asList("auto", "50hz"), WinSettingsModel.antibandingChoices(
+                java.util.Arrays.asList("auto", "50hz"), "auto"));
+        assertEquals(java.util.Collections.emptyList(), WinSettingsModel.antibandingChoices(
+                java.util.Arrays.asList("auto"), "off"));
+    }
+
+    @Test public void settingsSlideUsesTheExponentialEaseOut() {
+        assertEquals(0f, WinSettingsModel.easeOut(0), 1e-6f);
+        assertEquals(1f, WinSettingsModel.easeOut(1), 1e-6f);
+        assertEquals(0.9526f, WinSettingsModel.easeOut(0.5f), 1e-3f);
+    }
 }
